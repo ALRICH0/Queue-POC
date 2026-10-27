@@ -1,0 +1,12 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build and preview Campus Queue UI",
+      "type": "shell",
+      "command": "npm run ui",
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}

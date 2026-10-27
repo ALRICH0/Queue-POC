@@ -1,0 +1,18 @@
+{
+  "name": "campus-finance-queue",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev -w frontend",
+    "preview": "npm run preview -w frontend",
+    "ui": "npm run build -w frontend && npm run preview -w frontend",
+    "dev": "concurrently -n api,web -c blue,green \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "build": "npm run build -w backend && npm run build -w frontend"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
