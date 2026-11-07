@@ -3,8 +3,7 @@ import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import type { PoolConnection } from 'mysql2/promise';
 import { pool } from './db.js';
 import { notifyStudent } from './email.js';
-
-const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+import { nextTicketNumber } from './ticket-number.js';
 
 function dateString(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -98,12 +97,7 @@ export async function createTicket(
     if (!selectedDate) throw new Error('No service dates with available capacity were found.');
 
     scheduledDate = dateString(selectedDate);
-    const [numberRows] = await connection.execute<RowDataPacket[]>(
-      'SELECT COUNT(*) AS total FROM queues WHERE scheduled_date = ? FOR UPDATE',
-      [scheduledDate]
-    );
-    const sequence = Number(numberRows[0].total) + 1;
-    ticketNumber = `${WEEKDAYS[selectedDate.getDay()]}-${scheduledDate.slice(2).replaceAll('-', '')}-${String(sequence).padStart(4, '0')}`;
+    ticketNumber = await nextTicketNumber(connection, selectedDate.getDay());
     const [insert] = await connection.execute<ResultSetHeader>(
       `INSERT INTO queues (ticket_number, student_id, transaction_type_id, scheduled_date)
        VALUES (?, ?, ?, ?)`,

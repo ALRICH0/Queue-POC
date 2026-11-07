@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS students (
   full_name VARCHAR(160) NOT NULL,
   email VARCHAR(254) NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
+  profile_photo MEDIUMBLOB NULL,
+  profile_photo_mime VARCHAR(32) NULL,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -19,6 +21,8 @@ CREATE TABLE IF NOT EXISTS staff (
   display_name VARCHAR(160) NOT NULL,
   email VARCHAR(254) NULL,
   password_hash VARCHAR(255) NOT NULL,
+  profile_photo MEDIUMBLOB NULL,
+  profile_photo_mime VARCHAR(32) NULL,
   role ENUM('cashier', 'admin') NOT NULL DEFAULT 'cashier',
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP

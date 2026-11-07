@@ -25,9 +25,9 @@ For a simple UI preview, from the project root run:
 npm run ui
 ```
 
-Then open `http://localhost:4173`. You can also press `Ctrl+Shift+P`, choose **Tasks: Run Task**, then **Build and preview Campus Queue UI**. This builds the frontend and serves the interface without needing the database. Sign-in and live data require the API and MySQL setup below.
+Then open `http://localhost:4173/finance-queue/`. You can also press `Ctrl+Shift+P`, choose **Tasks: Run Task**, then **Build and preview Campus Queue UI**. This builds the frontend and serves the interface without needing the database. Sign-in and live data require the API and MySQL setup below.
 
-For hot reload while developing, run `npm run dev:web` and open `http://localhost:5173`.
+For hot reload while developing, run `npm run dev:web` and open `http://localhost:5173/finance-queue/`.
 
 ### Start the full system
 
@@ -35,6 +35,12 @@ For hot reload while developing, run `npm run dev:web` and open `http://localhos
 
    ```powershell
    Get-Content backend\sql\schema.sql | mysql -u root -p
+   ```
+
+   For an existing database, apply each new SQL file in `backend\sql\migrations` once. For example:
+
+   ```powershell
+   Get-Content backend\sql\migrations\20261108_profile_pictures.sql | mysql -u root -p campus_queue
    ```
 
 2. Copy `backend\.env.example` to `backend\.env` and set MySQL credentials and a unique JWT secret (at least 32 characters). Configure `SMTP_*` values to send student emails. Without SMTP settings, tickets still work, but notification attempts are logged to the API console.
@@ -65,7 +71,9 @@ For hot reload while developing, run `npm run dev:web` and open `http://localhos
    npm run dev
    ```
 
-   Student and staff portal: `http://localhost:5173`. Lobby queue display: `http://localhost:5173/display`. The API uses port 4000 by default.
+   Student and staff portal during development: `http://localhost:5173/finance-queue/`. Lobby queue display: `http://localhost:5173/finance-queue/display`. The API uses port 4000 by default and is proxied through the frontend during development.
+
+   To serve the built site through XAMPP at `http://localhost/finance-queue/`, run `npm run build -w frontend`, then copy the contents of `frontend\dist` to `C:\xampp\htdocs\finance-queue`. The included `.htaccess` enables direct loading of the display and history routes.
 
 ### Check database connectivity
 
@@ -86,11 +94,12 @@ Invoke-RestMethod http://localhost:4000/api/health
 ## Initial data and operation
 
 - Students can register from the sign-in page with a student ID, name, email, and password (at least 12 characters). Student IDs are unique; registration does not verify student identity against the institution's roster. Admins can also provision accounts from the overview or import them into `students` from the institution's trusted student system.
-- Admins can add staff, counters, services, and weekday capacity. The included default capacity is 300 for Monday, 250 for Tuesday through Friday, and closed on weekends; edit these rules to match office hours.
+- Admins can add, edit, deactivate, and delete staff, counters, and services, as well as manage weekday capacity. Services with ticket history cannot be deleted; deactivate them instead. The included default capacity is 300 for Monday, 250 for Tuesday through Friday, and closed on weekends; edit these rules to match office hours.
 - Students receive the earliest date with configured capacity. Cashiers can move waiting tickets to another open date with remaining capacity.
-- Ticket numbers use `WEEKDAY-YYMMDD-NNNN`, for example `MON-261026-0001`. The sequence restarts for each scheduled date; the date segment keeps tickets unique across weeks.
+- New ticket numbers use `WEEKDAY-NNNN`, for example `MON-0001`. Each weekday has a unique, continuing sequence so ticket numbers stay unique across scheduled dates. Existing tickets retain the format they were issued with.
 - Queue capacity and sequence allocation are performed inside transactions. Cancelling a ticket is represented in the database status enum, although a cancellation control is not included in this MVP.
 - Staff must complete or transfer a serving ticket before calling the next student at that counter.
+- Staff can edit the service date of waiting tickets in History or permanently delete tickets; deleting a ticket also removes its associated audit entries.
 - Queue status events are broadcast over Socket.IO to the public display. The display is public and shows ticket numbers, service names, and counters only.
 
 ## Useful commands

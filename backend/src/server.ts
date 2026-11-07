@@ -10,19 +10,20 @@ import { config } from './config.js';
 import { pool } from './db.js';
 import { notifyStudent } from './email.js';
 import { appendHistory, changeQueueStatus, createTicket, getDisplayQueue } from './queue.js';
+import { nextTicketNumber } from './ticket-number.js';
 import type { AuthRequest } from './types.js';
 
 const app = express();
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
-  cors: { origin: config.FRONTEND_ORIGIN, methods: ['GET', 'POST'] }
+  cors: { origin: [config.FRONTEND_ORIGIN, 'http://localhost', 'http://127.0.0.1'], methods: ['GET', 'POST'] }
 });
 io.on('connection', (socket) => {
   socket.emit('queue:connected');
 });
 
 app.use(helmet());
-app.use(cors({ origin: config.FRONTEND_ORIGIN }));
+app.use(cors({ origin: [config.FRONTEND_ORIGIN, 'http://localhost', 'http://127.0.0.1'] }));
 app.use(express.json({ limit: '32kb' }));
 
 function asyncRoute(
@@ -112,7 +113,52 @@ app.get('/api/display', asyncRoute(async (_req, res) => {
 app.use('/api', authenticate);
 
 app.get('/api/me', asyncRoute(async (req, res) => {
-  res.json({ user: req.user });
+  const [rows] = req.user!.role === 'student'
+    ? await pool.execute<RowDataPacket[]>(
+      'SELECT id, full_name AS displayName, email, school_id AS schoolId, profile_photo AS photoData, profile_photo_mime AS photoMime FROM students WHERE id = ? LIMIT 1',
+      [req.user!.id]
+    )
+    : await pool.execute<RowDataPacket[]>(
+      'SELECT id, display_name AS displayName, email, username, role, profile_photo AS photoData, profile_photo_mime AS photoMime FROM staff WHERE id = ? LIMIT 1',
+      [req.user!.id]
+    );
+  if (!rows.length) {
+    res.status(404).json({ error: 'Your account could not be found.' });
+    return;
+  }
+  const { photoData, photoMime, ...profile } = rows[0];
+  const profilePhoto = photoData && photoMime
+    ? `data:${photoMime};base64,${(photoData as Buffer).toString('base64')}`
+    : null;
+  res.json({ user: { ...profile, role: req.user!.role, profilePhoto } });
+}));
+
+app.put('/api/me/photo', express.raw({
+  type: ['image/jpeg', 'image/png', 'image/webp'],
+  limit: '1mb'
+}), asyncRoute(async (req, res) => {
+  const mimeType = req.headers['content-type']?.split(';', 1)[0].toLowerCase();
+  const image = req.body;
+  const validSignature = Buffer.isBuffer(image) && (
+    (mimeType === 'image/jpeg' && image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff) ||
+    (mimeType === 'image/png' && image.length >= 8 && image.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) ||
+    (mimeType === 'image/webp' && image.length >= 12 && image.toString('ascii', 0, 4) === 'RIFF' && image.toString('ascii', 8, 12) === 'WEBP')
+  );
+  if (!validSignature || !mimeType) {
+    res.status(400).json({ error: 'Upload a valid JPEG, PNG, or WebP profile picture.' });
+    return;
+  }
+
+  const table = req.user!.role === 'student' ? 'students' : 'staff';
+  const [result] = await pool.execute<ResultSetHeader>(
+    `UPDATE ${table} SET profile_photo = ?, profile_photo_mime = ? WHERE id = ?`,
+    [image, mimeType, req.user!.id]
+  );
+  if (!result.affectedRows) {
+    res.status(404).json({ error: 'Your account could not be found.' });
+    return;
+  }
+  res.json({ profilePhoto: `data:${mimeType};base64,${image.toString('base64')}` });
 }));
 
 app.post('/api/student/tickets', allowRoles('student'), asyncRoute(async (req, res) => {
@@ -234,12 +280,7 @@ app.patch('/api/operator/tickets/:id/schedule', staffRoles, asyncRoute(async (re
     if (Number(counts[0].total) >= Number(rules[0].max_students)) {
       throw new Error('The selected service date has reached capacity.');
     }
-    const [sequenceRows] = await connection.execute<RowDataPacket[]>(
-      'SELECT COUNT(*) AS total FROM queues WHERE scheduled_date = ?',
-      [input.data.scheduledDate]
-    );
-    const dayPrefix = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][weekday];
-    const ticketNumber = `${dayPrefix}-${input.data.scheduledDate.slice(2).replaceAll('-', '')}-${String(Number(sequenceRows[0].total) + 1).padStart(4, '0')}`;
+    const ticketNumber = await nextTicketNumber(connection, weekday);
     await connection.execute(
       'UPDATE queues SET scheduled_date = ?, ticket_number = ? WHERE id = ?',
       [input.data.scheduledDate, ticketNumber, id.data]
@@ -367,6 +408,101 @@ app.post('/api/admin/staff', allowRoles('admin'), asyncRoute(async (req, res) =>
   }
 }));
 
+app.put('/api/admin/staff/:id', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  const input = z.object({
+    username: z.string().trim().min(2).max(60),
+    displayName: z.string().trim().min(2).max(160),
+    email: z.union([z.string().trim().email(), z.literal('')]).optional(),
+    role: z.enum(['cashier', 'admin']),
+    password: z.string().min(12).max(200).optional().or(z.literal(''))
+  }).safeParse(req.body);
+  if (!id.success || !input.success) {
+    res.status(400).json({ error: 'Enter a valid username, name, email, role, and optional password of at least 12 characters.' });
+    return;
+  }
+  if (input.data.role === 'cashier') {
+    const [target] = await pool.execute<RowDataPacket[]>(
+      'SELECT role, is_active FROM staff WHERE id = ?',
+      [id.data]
+    );
+    if (target[0]?.role === 'admin' && target[0].is_active) {
+      const [admins] = await pool.execute<RowDataPacket[]>(
+        'SELECT COUNT(*) AS total FROM staff WHERE role = ? AND is_active = 1',
+        ['admin']
+      );
+      if (Number(admins[0].total) <= 1) {
+        res.status(409).json({ error: 'The last active administrator cannot be changed to cashier.' });
+        return;
+      }
+    }
+  }
+  try {
+    const passwordHash = input.data.password ? await hashPassword(input.data.password) : null;
+    const [result] = await pool.execute<ResultSetHeader>(
+      `UPDATE staff SET username = ?, display_name = ?, email = ?, role = ?,
+       password_hash = COALESCE(?, password_hash) WHERE id = ?`,
+      [input.data.username, input.data.displayName, input.data.email || null, input.data.role, passwordHash, id.data]
+    );
+    if (!result.affectedRows) {
+      res.status(404).json({ error: 'Staff account not found.' });
+      return;
+    }
+    res.json({ id: id.data });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ER_DUP_ENTRY') {
+      res.status(409).json({ error: 'That username is already in use.' });
+      return;
+    }
+    throw error;
+  }
+}));
+
+app.delete('/api/admin/staff/:id', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Provide a valid staff account.' });
+    return;
+  }
+  if (id.data === req.user!.id) {
+    res.status(409).json({ error: 'You cannot delete your own account.' });
+    return;
+  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [targets] = await connection.execute<RowDataPacket[]>(
+      'SELECT role, is_active FROM staff WHERE id = ? FOR UPDATE',
+      [id.data]
+    );
+    if (!targets.length) {
+      await connection.rollback();
+      res.status(404).json({ error: 'Staff account not found.' });
+      return;
+    }
+    if (targets[0].role === 'admin' && targets[0].is_active) {
+      const [admins] = await connection.execute<RowDataPacket[]>(
+        'SELECT COUNT(*) AS total FROM staff WHERE role = ? AND is_active = 1 FOR UPDATE',
+        ['admin']
+      );
+      if (Number(admins[0].total) <= 1) {
+        await connection.rollback();
+        res.status(409).json({ error: 'The last active administrator cannot be deleted.' });
+        return;
+      }
+    }
+    await connection.execute('UPDATE queue_history_logs SET staff_id = NULL WHERE staff_id = ?', [id.data]);
+    await connection.execute('DELETE FROM staff WHERE id = ?', [id.data]);
+    await connection.commit();
+    res.json({ id: id.data });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}));
+
 app.post('/api/admin/students', allowRoles('admin'), asyncRoute(async (req, res) => {
   const input = z.object({
     schoolId: z.string().trim().min(1).max(40),
@@ -406,6 +542,62 @@ app.post('/api/admin/counters', allowRoles('admin'), asyncRoute(async (req, res)
   res.status(201).json({ id: result.insertId });
 }));
 
+app.put('/api/admin/counters/:id', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  const input = z.object({ name: z.string().trim().min(1).max(80) }).safeParse(req.body);
+  if (!id.success || !input.success) {
+    res.status(400).json({ error: 'Enter a valid counter name.' });
+    return;
+  }
+  try {
+    const [result] = await pool.execute<ResultSetHeader>(
+      'UPDATE counters SET name = ? WHERE id = ?',
+      [input.data.name, id.data]
+    );
+    if (!result.affectedRows) {
+      res.status(404).json({ error: 'Counter not found.' });
+      return;
+    }
+    res.json({ id: id.data });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ER_DUP_ENTRY') {
+      res.status(409).json({ error: 'That counter name is already in use.' });
+      return;
+    }
+    throw error;
+  }
+}));
+
+app.delete('/api/admin/counters/:id', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Provide a valid counter.' });
+    return;
+  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [targets] = await connection.execute<RowDataPacket[]>(
+      'SELECT id FROM counters WHERE id = ? FOR UPDATE',
+      [id.data]
+    );
+    if (!targets.length) {
+      await connection.rollback();
+      res.status(404).json({ error: 'Counter not found.' });
+      return;
+    }
+    await connection.execute('UPDATE queues SET counter_id = NULL WHERE counter_id = ?', [id.data]);
+    await connection.execute('DELETE FROM counters WHERE id = ?', [id.data]);
+    await connection.commit();
+    res.json({ id: id.data });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}));
+
 app.post('/api/admin/transaction-types', allowRoles('admin'), asyncRoute(async (req, res) => {
   const input = z.object({
     name: z.string().trim().min(1).max(100),
@@ -420,6 +612,99 @@ app.post('/api/admin/transaction-types', allowRoles('admin'), asyncRoute(async (
     [input.data.name, input.data.description ?? null]
   );
   res.status(201).json({ id: result.insertId });
+}));
+
+app.put('/api/admin/transaction-types/:id', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  const input = z.object({
+    name: z.string().trim().min(1).max(100),
+    description: z.string().trim().max(255).optional()
+  }).safeParse(req.body);
+  if (!id.success || !input.success) {
+    res.status(400).json({ error: 'Enter a valid service name and description.' });
+    return;
+  }
+  try {
+    const [result] = await pool.execute<ResultSetHeader>(
+      'UPDATE transaction_types SET name = ?, description = ? WHERE id = ?',
+      [input.data.name, input.data.description ?? null, id.data]
+    );
+    if (!result.affectedRows) {
+      res.status(404).json({ error: 'Service not found.' });
+      return;
+    }
+    res.json({ id: id.data });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ER_DUP_ENTRY') {
+      res.status(409).json({ error: 'That service name is already in use.' });
+      return;
+    }
+    throw error;
+  }
+}));
+
+app.delete('/api/admin/transaction-types/:id', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Provide a valid service.' });
+    return;
+  }
+  const [references] = await pool.execute<RowDataPacket[]>(
+    'SELECT COUNT(*) AS total FROM queues WHERE transaction_type_id = ?',
+    [id.data]
+  );
+  if (Number(references[0].total) > 0) {
+    res.status(409).json({ error: 'This service has tickets attached. Deactivate it instead to preserve ticket history.' });
+    return;
+  }
+  try {
+    const [result] = await pool.execute<ResultSetHeader>(
+      'DELETE FROM transaction_types WHERE id = ?',
+      [id.data]
+    );
+    if (!result.affectedRows) {
+      res.status(404).json({ error: 'Service not found.' });
+      return;
+    }
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ER_ROW_IS_REFERENCED_2') {
+      res.status(409).json({ error: 'This service has tickets attached. Deactivate it instead to preserve ticket history.' });
+      return;
+    }
+    throw error;
+  }
+  res.json({ id: id.data });
+}));
+
+app.delete('/api/operator/tickets/:id', staffRoles, asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Provide a valid ticket.' });
+    return;
+  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [tickets] = await connection.execute<RowDataPacket[]>(
+      'SELECT id FROM queues WHERE id = ? FOR UPDATE',
+      [id.data]
+    );
+    if (!tickets.length) {
+      await connection.rollback();
+      res.status(404).json({ error: 'Ticket not found.' });
+      return;
+    }
+    await connection.execute('DELETE FROM queue_history_logs WHERE queue_id = ?', [id.data]);
+    await connection.execute('DELETE FROM queues WHERE id = ?', [id.data]);
+    await connection.commit();
+    io.emit('queue:updated', await getDisplayQueue());
+    res.json({ id: id.data });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }));
 
 app.patch('/api/admin/:resource/:id/status', allowRoles('admin'), asyncRoute(async (req, res) => {
