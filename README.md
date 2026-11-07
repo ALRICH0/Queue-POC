@@ -85,7 +85,7 @@ Invoke-RestMethod http://localhost:4000/api/health
 
 ## Initial data and operation
 
-- Student accounts are provisioned from the Admin overview or imported into `students` from the institution's trusted student system.
+- Students can register from the sign-in page with a student ID, name, email, and password (at least 12 characters). Student IDs are unique; registration does not verify student identity against the institution's roster. Admins can also provision accounts from the overview or import them into `students` from the institution's trusted student system.
 - Admins can add staff, counters, services, and weekday capacity. The included default capacity is 300 for Monday, 250 for Tuesday through Friday, and closed on weekends; edit these rules to match office hours.
 - Students receive the earliest date with configured capacity. Cashiers can move waiting tickets to another open date with remaining capacity.
 - Ticket numbers use `WEEKDAY-YYMMDD-NNNN`, for example `MON-261026-0001`. The sequence restarts for each scheduled date; the date segment keeps tickets unique across weeks.

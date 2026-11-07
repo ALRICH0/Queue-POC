@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 import {
   ArrowRight, ArrowUpRight, Bell, CalendarDays, Check, CheckCircle2,
   ChevronDown, CircleHelp, Clock3, Command, CreditCard, FileText, LayoutDashboard,
-  LogOut, MoreHorizontal, Plus, RefreshCw, Settings2, ShieldCheck,
+  LogOut, Moon, MoreHorizontal, Plus, RefreshCw, Settings2, ShieldCheck, Sun,
   Sparkles, Ticket, Users, WalletCards
 } from 'lucide-react';
 
@@ -70,6 +70,7 @@ function useApi(token: string | null) {
 }
 
 function App() {
+  const [darkMode, setDarkMode] = useState(() => localStorage.getItem('campus-queue-theme') === 'dark');
   const [token, setToken] = useState<string | null>(() => localStorage.getItem('campus-queue-token'));
   const [user, setUser] = useState<User | null>(() => {
     try { return JSON.parse(localStorage.getItem('campus-queue-user') ?? 'null') as User | null; }
@@ -80,9 +81,32 @@ function App() {
   const [notice, setNotice] = useState('');
   const isDisplay = location.pathname === '/display';
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = darkMode ? 'dark' : 'light';
+    localStorage.setItem('campus-queue-theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
+
+  const toggleTheme = () => setDarkMode((current) => !current);
+
   const signIn = async (identifier: string, password: string) => {
     const data = await api<{ token: string; user: User }>('/auth/login', {
       method: 'POST', body: JSON.stringify({ identifier, password })
+    });
+    localStorage.setItem('campus-queue-token', data.token);
+    localStorage.setItem('campus-queue-user', JSON.stringify(data.user));
+    setToken(data.token);
+    setUser(data.user);
+  };
+
+  const registerStudent = async (
+    schoolId: string,
+    fullName: string,
+    email: string,
+    password: string
+  ) => {
+    const data = await api<{ token: string; user: User }>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ schoolId, fullName, email, password })
     });
     localStorage.setItem('campus-queue-token', data.token);
     localStorage.setItem('campus-queue-user', JSON.stringify(data.user));
@@ -103,10 +127,12 @@ function App() {
       .catch((error: Error) => setNotice(error.message));
   }, [api]);
 
-  if (isDisplay) return <DisplayScreen />;
-  if (!token || !user) return <LoginScreen onLogin={signIn} />;
+  if (isDisplay) return <DisplayScreen darkMode={darkMode} onToggleTheme={toggleTheme} />;
+  if (!token || !user) {
+    return <LoginScreen onLogin={signIn} onRegister={registerStudent} darkMode={darkMode} onToggleTheme={toggleTheme} />;
+  }
 
-  const shellProps = { user, onSignOut: signOut };
+  const shellProps = { user, onSignOut: signOut, darkMode, onToggleTheme: toggleTheme };
   if (user.role === 'student') {
     return <StudentApp {...shellProps} api={api} services={services} notice={notice} clearNotice={() => setNotice('')} />;
   }
@@ -116,9 +142,23 @@ function App() {
   return <OperatorApp {...shellProps} api={api} notice={notice} clearNotice={() => setNotice('')} />;
 }
 
-function LoginScreen({ onLogin }: { onLogin: (identifier: string, password: string) => Promise<void> }) {
+function LoginScreen({
+  onLogin,
+  onRegister,
+  darkMode,
+  onToggleTheme
+}: {
+  onLogin: (identifier: string, password: string) => Promise<void>;
+  onRegister: (schoolId: string, fullName: string, email: string, password: string) => Promise<void>;
+  darkMode: boolean;
+  onToggleTheme: () => void;
+}) {
+  const [creatingAccount, setCreatingAccount] = useState(false);
   const [identifier, setIdentifier] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -126,27 +166,64 @@ function LoginScreen({ onLogin }: { onLogin: (identifier: string, password: stri
     event.preventDefault();
     setLoading(true);
     setError('');
-    try { await onLogin(identifier, password); }
+    try {
+      if (creatingAccount) {
+        if (password !== confirmPassword) {
+          setError('Passwords do not match.');
+          return;
+        }
+        await onRegister(identifier, fullName, email, password);
+      } else {
+        await onLogin(identifier, password);
+      }
+    }
     catch (caught) { setError(caught instanceof Error ? caught.message : 'Sign in failed.'); }
     finally { setLoading(false); }
+  }
+
+  function toggleAccountMode() {
+    setCreatingAccount(!creatingAccount);
+    setError('');
+    setPassword('');
+    setConfirmPassword('');
   }
 
   return (
     <main className="login-page">
       <section className="login-panel">
-        <a className="brand brand-dark" href="/"><span className="brand-icon"><Command size={18} /></span><span>Campus<span className="brand-light">Queue</span></span></a>
+        <div className="login-topline">
+          <a className="brand brand-dark" href="/"><span className="brand-icon"><Command size={18} /></span><span>Campus<span className="brand-light">Queue</span></span></a>
+          <ThemeToggle darkMode={darkMode} onToggle={onToggleTheme} />
+        </div>
         <div className="login-content">
           <div className="eyebrow"><span className="eyebrow-dot" /> FINANCE OFFICE PORTAL</div>
           <h1>A little less<br />waiting. <span>A lot more<br />getting things done.</span></h1>
-          <p>Take care of campus finance, on your time. Get your place in line from wherever you are.</p>
+          <p>{creatingAccount
+            ? 'Create your student account to join the finance queue online.'
+            : 'Take care of campus finance, on your time. Get your place in line from wherever you are.'}</p>
           <form className="login-form" onSubmit={submit}>
-            <label htmlFor="login-id">School ID or staff username</label>
-            <input id="login-id" autoComplete="username" required value={identifier} onChange={(event) => setIdentifier(event.target.value)} placeholder="e.g. 202400183" />
-            <label htmlFor="login-password">Password <a href="mailto:finance-office@example.edu?subject=Queue%20portal%20account">Need help?</a></label>
-            <input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" />
-            {error && <div className="form-error">{error}</div>}
-            <button className="button button-primary button-wide" disabled={loading}>{loading ? 'Signing in…' : <>Sign in to your account <ArrowRight size={17} /></>}</button>
+            <label htmlFor="login-id">{creatingAccount ? 'Student ID' : 'School ID or staff username'}</label>
+            <input id="login-id" autoComplete="username" maxLength={40} required value={identifier} onChange={(event) => setIdentifier(event.target.value)} placeholder="e.g. 202400183" />
+            {creatingAccount && <>
+              <label htmlFor="register-name">Full name</label>
+              <input id="register-name" autoComplete="name" maxLength={160} required value={fullName} onChange={(event) => setFullName(event.target.value)} placeholder="Enter your full name" />
+              <label htmlFor="register-email">Email address</label>
+              <input id="register-email" type="email" autoComplete="email" maxLength={254} required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.edu" />
+            </>}
+            <label htmlFor="login-password">{creatingAccount ? 'Create password' : 'Password'}{!creatingAccount && <a href="mailto:finance-office@example.edu?subject=Queue%20portal%20account">Need help?</a>}</label>
+            <input id="login-password" type="password" autoComplete={creatingAccount ? 'new-password' : 'current-password'} minLength={creatingAccount ? 12 : undefined} maxLength={200} required value={password} onChange={(event) => setPassword(event.target.value)} placeholder={creatingAccount ? 'At least 12 characters' : 'Enter your password'} />
+            {creatingAccount && <>
+              <label htmlFor="register-confirm-password">Confirm password</label>
+              <input id="register-confirm-password" type="password" autoComplete="new-password" maxLength={200} required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter your password again" />
+            </>}
+            {error && <div className="form-error" role="alert">{error}</div>}
+            <button className="button button-primary button-wide" disabled={loading}>{loading
+              ? (creatingAccount ? 'Creating account…' : 'Signing in…')
+              : <>{creatingAccount ? 'Create student account' : 'Sign in to your account'} <ArrowRight size={17} /></>}</button>
           </form>
+          <button type="button" className="login-mode-toggle" disabled={loading} onClick={toggleAccountMode}>
+            {creatingAccount ? 'Already have an account? Sign in' : 'New student? Create an account'}
+          </button>
           <div className="login-support"><ShieldCheck size={15} /> Your information is secure and only used for finance services.</div>
         </div>
         <div className="login-footer"><span>© 2025 Campus Finance</span><a href="/display">View queue display <ArrowUpRight size={13} /></a></div>
@@ -185,12 +262,39 @@ function Sidebar({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   );
 }
 
-function Topbar({ title, user, breadcrumbs }: { title: string; user: User; breadcrumbs?: string }) {
+function Topbar({
+  title,
+  user,
+  breadcrumbs,
+  darkMode,
+  onToggleTheme
+}: {
+  title: string;
+  user: User;
+  breadcrumbs?: string;
+  darkMode: boolean;
+  onToggleTheme: () => void;
+}) {
   return (
     <header className="topbar">
       <div className="topbar-title"><div className="breadcrumb">{breadcrumbs ?? (user.role === 'student' ? 'STUDENT PORTAL' : 'FINANCE OFFICE')}</div><h1>{title}</h1></div>
-      <div className="topbar-actions"><span className="status-chip"><i /> System operational</span><button className="icon-button" aria-label="Notifications"><Bell size={17} /><i className="notification-dot" /></button><div className="avatar">{initials(user.displayName)}</div></div>
+      <div className="topbar-actions"><span className="status-chip"><i /> System operational</span><ThemeToggle darkMode={darkMode} onToggle={onToggleTheme} /><button className="icon-button" aria-label="Notifications"><Bell size={17} /><i className="notification-dot" /></button><div className="avatar">{initials(user.displayName)}</div></div>
     </header>
+  );
+}
+
+function ThemeToggle({ darkMode, onToggle }: { darkMode: boolean; onToggle: () => void }) {
+  return (
+    <button
+      className="theme-toggle"
+      type="button"
+      onClick={onToggle}
+      aria-label={`Switch to ${darkMode ? 'light' : 'dark'} mode`}
+      title={`Switch to ${darkMode ? 'light' : 'dark'} mode`}
+      aria-pressed={darkMode}
+    >
+      {darkMode ? <Sun size={16} /> : <Moon size={16} />}
+    </button>
   );
 }
 
@@ -199,10 +303,11 @@ function Notice({ message, clear }: { message: string; clear: () => void }) {
   return <div className="notice"><span>{message}</span><button onClick={clear} aria-label="Dismiss">×</button></div>;
 }
 
-function Layout({ user, onSignOut, title, breadcrumbs, children }: {
-  user: User; onSignOut: () => void; title: string; breadcrumbs?: string; children: ReactNode
+function Layout({ user, onSignOut, title, breadcrumbs, children, darkMode, onToggleTheme }: {
+  user: User; onSignOut: () => void; title: string; breadcrumbs?: string; children: ReactNode;
+  darkMode: boolean; onToggleTheme: () => void;
 }) {
-  return <div className="app-shell"><Sidebar user={user} onSignOut={onSignOut} /><main className="main-area"><Topbar title={title} user={user} breadcrumbs={breadcrumbs} /><div className="page-content">{children}</div></main></div>;
+  return <div className="app-shell"><Sidebar user={user} onSignOut={onSignOut} /><main className="main-area"><Topbar title={title} user={user} breadcrumbs={breadcrumbs} darkMode={darkMode} onToggleTheme={onToggleTheme} /><div className="page-content">{children}</div></main></div>;
 }
 
 function StatCard({ label, value, detail, icon, accent }: { label: string; value: string | number; detail: string; icon: ReactNode; accent?: boolean }) {
@@ -235,9 +340,9 @@ function TicketTable({ rows, staff = false, onAction }: {
   );
 }
 
-function StudentApp({ user, onSignOut, api, services, notice, clearNotice }: {
+function StudentApp({ user, onSignOut, api, services, notice, clearNotice, darkMode, onToggleTheme }: {
   user: User; onSignOut: () => void; api: ReturnType<typeof useApi>; services: ServiceType[];
-  notice: string; clearNotice: () => void;
+  notice: string; clearNotice: () => void; darkMode: boolean; onToggleTheme: () => void;
 }) {
   const [tickets, setTickets] = useState<TicketRow[]>([]);
   const [selection, setSelection] = useState('');
@@ -263,7 +368,7 @@ function StudentApp({ user, onSignOut, api, services, notice, clearNotice }: {
   }
 
   return (
-    <Layout user={user} onSignOut={onSignOut} title="Your queue, your time.">
+    <Layout user={user} onSignOut={onSignOut} title="Your queue, your time." darkMode={darkMode} onToggleTheme={onToggleTheme}>
       <Notice message={notice} clear={clearNotice} />
       <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot" /> GOOD DAY, {user.displayName.split(' ')[0].toUpperCase()}</div><p className="welcome-sub">What can we help you with today?</p></div><span className="date-stamp"><CalendarDays size={15} /> {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</span></div>
       <section className="student-hero">
@@ -281,8 +386,9 @@ function StudentApp({ user, onSignOut, api, services, notice, clearNotice }: {
   );
 }
 
-function OperatorApp({ user, onSignOut, api, notice, clearNotice }: {
+function OperatorApp({ user, onSignOut, api, notice, clearNotice, darkMode, onToggleTheme }: {
   user: User; onSignOut: () => void; api: ReturnType<typeof useApi>; notice: string; clearNotice: () => void;
+  darkMode: boolean; onToggleTheme: () => void;
 }) {
   const [date, setDate] = useState(datePart());
   const [rows, setRows] = useState<TicketRow[]>([]);
@@ -308,7 +414,7 @@ function OperatorApp({ user, onSignOut, api, notice, clearNotice }: {
   const waiting = rows.filter((row) => row.status === 'waiting');
   const serving = rows.find((row) => row.status === 'serving');
   return (
-    <Layout user={user} onSignOut={onSignOut} title="Queue overview">
+    <Layout user={user} onSignOut={onSignOut} title="Queue overview" darkMode={darkMode} onToggleTheme={onToggleTheme}>
       <Notice message={notice} clear={clearNotice} />
       <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot" /> OPERATOR WORKSPACE</div><p className="welcome-sub">The front desk, at a glance.</p></div><label className="date-input"><CalendarDays size={15} /><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label></div>
       {error && <div className="inline-error">{error}</div>}
@@ -335,14 +441,17 @@ function HistorySection({ api, date, staff = false }: { api: ReturnType<typeof u
   return <section className="section-block" id="history"><div className="section-heading"><div><div className="section-kicker">TRANSACTION HISTORY</div><h2>Recent activity <span className="count-pill">{history.length}</span></h2></div><button className="text-button" onClick={load}><RefreshCw size={14} /> Refresh</button></div>{error && <div className="inline-error">{error}</div>}<div className="card table-card"><TicketTable rows={history.slice(0, 12)} staff={staff} /></div></section>;
 }
 
-function AdminApp({ user, onSignOut, api, notice, clearNotice }: {
+function AdminApp({ user, onSignOut, api, notice, clearNotice, darkMode, onToggleTheme }: {
   user: User; onSignOut: () => void; api: ReturnType<typeof useApi>; notice: string; clearNotice: () => void;
+  darkMode: boolean; onToggleTheme: () => void;
 }) {
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [saving, setSaving] = useState(false);
-  const load = useCallback(() => api<Dashboard>('/admin/overview').then(setData).catch((caught: Error) => setError(caught.message)), [api]);
+  const load = useCallback(() => api<Dashboard>('/admin/overview')
+    .then((result) => { setData(result); setError(''); })
+    .catch((caught: Error) => setError(caught.message)), [api]);
   useEffect(() => { load(); }, [load]);
 
   async function submit(event: FormEvent<HTMLFormElement>, path: string, transform?: (form: FormData) => object) {
@@ -379,7 +488,7 @@ function AdminApp({ user, onSignOut, api, notice, clearNotice }: {
 
   const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   return (
-    <Layout user={user} onSignOut={onSignOut} title="Admin overview">
+    <Layout user={user} onSignOut={onSignOut} title="Admin overview" darkMode={darkMode} onToggleTheme={onToggleTheme}>
       <Notice message={notice} clear={clearNotice} />
       <div className="welcome-row"><div><div className="eyebrow"><span className="eyebrow-dot" /> ADMINISTRATION</div><p className="welcome-sub">Your finance office, at a glance.</p></div><span className="date-stamp"><CalendarDays size={15} /> {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></div>
       {error && <div className="inline-error">{error}</div>}{success && <div className="inline-success"><CheckCircle2 size={15} /> {success}</div>}
@@ -418,8 +527,75 @@ function AdminApp({ user, onSignOut, api, notice, clearNotice }: {
           <ResourceList title="Transaction types" rows={data?.transactionTypes ?? []} kind="transaction-types" onUpdate={updateResource} />
         </div>
       </section>
+      <AdminQueueSection api={api} />
       <HistorySection api={api} date={datePart()} staff />
     </Layout>
+  );
+}
+
+function AdminQueueSection({ api }: { api: ReturnType<typeof useApi> }) {
+  const [date, setDate] = useState(datePart());
+  const [rows, setRows] = useState<TicketRow[]>([]);
+  const [counters, setCounters] = useState<Counter[]>([]);
+  const [counter, setCounter] = useState('');
+  const [error, setError] = useState('');
+  const load = useCallback(() => api<{ queues: TicketRow[]; counters: Counter[] }>(`/operator/queue?date=${date}`)
+    .then((data) => {
+      setRows(data.queues);
+      setCounters(data.counters);
+      setCounter((current) => current && data.counters.some((item) => String(item.id) === current)
+        ? current
+        : String(data.counters[0]?.id ?? ''));
+      setError('');
+    })
+    .catch((caught: Error) => setError(caught.message)), [api, date]);
+  useEffect(() => {
+    load();
+    const socket = io(API);
+    socket.on('queue:updated', load);
+    const timer = window.setInterval(load, 30000);
+    return () => { socket.disconnect(); window.clearInterval(timer); };
+  }, [load]);
+
+  async function action(type: 'next' | 'recall' | 'complete' | 'transfer', row?: TicketRow) {
+    setError('');
+    try {
+      await api('/operator/action', {
+        method: 'POST',
+        body: JSON.stringify({
+          action: type,
+          ...(row ? { queueId: row.id } : {}),
+          ...(counter ? { counterId: Number(counter) } : {}),
+          scheduledDate: date
+        })
+      });
+      await load();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Queue action failed.');
+    }
+  }
+
+  return (
+    <section className="section-block" id="queue">
+      <div className="section-heading">
+        <div><div className="section-kicker">LIVE QUEUE</div><h2>Students in line <span className="count-pill">{rows.length}</span></h2></div>
+        <label className="date-input"><CalendarDays size={15} /><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
+      </div>
+      {error && <div className="inline-error">{error}</div>}
+      <div className="operator-toolbar">
+        <div><div className="section-kicker">COUNTER CONTROLS</div><p className="toolbar-helper">Choose your counter, then call the next student.</p></div>
+        <div className="toolbar-controls">
+          <select className="counter-select" value={counter} onChange={(event) => setCounter(event.target.value)}>
+            <option value="">Select counter</option>
+            {counters.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+          <button className="button button-primary" disabled={!counter || !rows.some((row) => row.status === 'waiting')} onClick={() => action('next')}>
+            <ArrowRight size={16} /> Call next student
+          </button>
+        </div>
+      </div>
+      <div className="card table-card"><TicketTable rows={rows} staff onAction={(type, row) => action(type, row)} /></div>
+    </section>
   );
 }
 
@@ -434,7 +610,7 @@ function ResourceList({ title, rows, kind, onUpdate }: {
   </article>;
 }
 
-function DisplayScreen() {
+function DisplayScreen({ darkMode, onToggleTheme }: { darkMode: boolean; onToggleTheme: () => void }) {
   const [queues, setQueues] = useState<TicketRow[]>([]);
   const [error, setError] = useState('');
   const load = useCallback(async () => {
@@ -456,7 +632,7 @@ function DisplayScreen() {
   const serving = queues.filter((item) => item.status === 'serving');
   const waiting = queues.filter((item) => item.status === 'waiting').slice(0, 8);
   return (
-    <main className="display-page"><header className="display-header"><a className="brand brand-dark" href="/"><span className="brand-icon"><Command size={18} /></span><span>Campus<span className="brand-light">Queue</span></span></a><div className="display-center"><span className="display-live"><i /> LIVE QUEUE</span><span>FINANCE OFFICE</span></div><div className="display-clock"><strong>{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</strong><span>{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</span></div></header>
+    <main className="display-page"><header className="display-header"><a className="brand brand-dark" href="/"><span className="brand-icon"><Command size={18} /></span><span>Campus<span className="brand-light">Queue</span></span></a><div className="display-center"><span className="display-live"><i /> LIVE QUEUE</span><span>FINANCE OFFICE</span></div><div className="display-header-actions"><ThemeToggle darkMode={darkMode} onToggle={onToggleTheme} /><div className="display-clock"><strong>{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</strong><span>{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</span></div></div></header>
       {error && <div className="display-error">{error}</div>}
       <section className="display-serving"><div className="display-intro"><div className="eyebrow"><span className="eyebrow-dot" /> THANK YOU FOR YOUR PATIENCE</div><h1>Now<br /><span>serving.</span></h1><p>Please have your student ID ready when you reach the counter.</p><div className="display-chime"><span className="sound-bars"><i /><i /><i /><i /></span> Tickets refresh automatically</div></div>
         <div className="serving-board">{serving.length ? serving.map((item, index) => <div className="serving-card" key={item.id}><div className="serving-card-top"><span><i /> NOW CALLING</span><span>COUNTER {item.counter_name ?? index + 1}</span></div><div className="serving-ticket">{item.ticket_number}</div><div className="serving-service">{item.transaction_name}</div><div className="serving-bottom"><span><Users size={15} /> Please come forward</span><ArrowUpRight size={18} /></div></div>) : <div className="serving-empty"><div className="empty-icon"><Clock3 size={24} /></div><strong>No tickets being served</strong><span>We'll call the next student shortly.</span></div>}</div>

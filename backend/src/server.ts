@@ -59,6 +59,45 @@ app.post('/api/auth/login', asyncRoute(async (req, res) => {
   res.json({ token: issueToken(user), user });
 }));
 
+app.post('/api/auth/register', asyncRoute(async (req, res) => {
+  const input = z.object({
+    schoolId: z.string().trim().min(1).max(40),
+    fullName: z.string().trim().min(2).max(160),
+    email: z.string().trim().email().max(254),
+    password: z.string().min(12).max(200)
+  }).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({
+      error: 'Enter a student ID, full name, valid email, and password of at least 12 characters.'
+    });
+    return;
+  }
+
+  try {
+    const [result] = await pool.execute<ResultSetHeader>(
+      'INSERT INTO students (school_id, full_name, email, password_hash) VALUES (?, ?, ?, ?)',
+      [
+        input.data.schoolId,
+        input.data.fullName,
+        input.data.email,
+        await hashPassword(input.data.password)
+      ]
+    );
+    const user = {
+      id: result.insertId,
+      displayName: input.data.fullName,
+      role: 'student' as const
+    };
+    res.status(201).json({ token: issueToken(user), user });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ER_DUP_ENTRY') {
+      res.status(409).json({ error: 'That student ID is already registered.' });
+      return;
+    }
+    throw error;
+  }
+}));
+
 app.get('/api/transaction-types', asyncRoute(async (_req, res) => {
   const [rows] = await pool.execute<RowDataPacket[]>(
     'SELECT id, name, description FROM transaction_types WHERE is_active = 1 ORDER BY name'
@@ -267,7 +306,7 @@ app.get('/api/admin/overview', allowRoles('admin'), asyncRoute(async (_req, res)
      LEFT JOIN (
        SELECT DAYOFWEEK(scheduled_date) - 1 AS weekday, COUNT(*) AS total
        FROM queues WHERE scheduled_date >= CURRENT_DATE() AND status != 'cancelled'
-       GROUP BY WEEKDAY(scheduled_date) + 1
+       GROUP BY DAYOFWEEK(scheduled_date) - 1
      ) q ON q.weekday = r.weekday
      ORDER BY r.weekday`
   );
