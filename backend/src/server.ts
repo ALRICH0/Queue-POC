@@ -191,6 +191,19 @@ app.put('/api/me/photo', express.raw({
   res.json({ profilePhoto: `data:${mimeType};base64,${image.toString('base64')}` });
 }));
 
+app.delete('/api/me/photo', asyncRoute(async (req, res) => {
+  const table = req.user!.role === 'student' ? 'students' : 'staff';
+  const [result] = await pool.execute<ResultSetHeader>(
+    `UPDATE ${table} SET profile_photo = NULL, profile_photo_mime = NULL WHERE id = ?`,
+    [req.user!.id]
+  );
+  if (!result.affectedRows) {
+    res.status(404).json({ error: 'Your account could not be found.' });
+    return;
+  }
+  res.json({ profilePhoto: null });
+}));
+
 app.post('/api/student/tickets', allowRoles('student'), asyncRoute(async (req, res) => {
   const input = z.object({ transactionTypeId: z.coerce.number().int().positive() }).safeParse(req.body);
   if (!input.success) {
@@ -210,7 +223,7 @@ app.post('/api/student/tickets', allowRoles('student'), asyncRoute(async (req, r
 
 app.get('/api/student/tickets', allowRoles('student'), asyncRoute(async (req, res) => {
   const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT q.id, q.ticket_number, q.scheduled_date, q.status, q.created_at,
+    `SELECT q.id, q.ticket_number, q.transaction_type_id, q.scheduled_date, q.status, q.created_at,
             q.served_at, q.completed_at, t.name AS transaction_name, c.name AS counter_name
      FROM queues q JOIN transaction_types t ON t.id = q.transaction_type_id
      LEFT JOIN counters c ON c.id = q.counter_id
@@ -218,6 +231,101 @@ app.get('/api/student/tickets', allowRoles('student'), asyncRoute(async (req, re
     [req.user!.id]
   );
   res.json({ tickets: rows });
+}));
+
+app.patch('/api/student/tickets/:id', allowRoles('student'), asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  const input = z.object({ transactionTypeId: z.coerce.number().int().positive() }).safeParse(req.body);
+  if (!id.success || !input.success) {
+    res.status(400).json({ error: 'Choose a valid ticket and service.' });
+    return;
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [tickets] = await connection.execute<RowDataPacket[]>(
+      'SELECT status, transaction_type_id FROM queues WHERE id = ? AND student_id = ? FOR UPDATE',
+      [id.data, req.user!.id]
+    );
+    if (!tickets.length) {
+      await connection.rollback();
+      res.status(404).json({ error: 'Ticket not found.' });
+      return;
+    }
+    if (tickets[0].status !== 'waiting') {
+      await connection.rollback();
+      res.status(409).json({ error: 'Only unserved tickets can be edited.' });
+      return;
+    }
+    const [services] = await connection.execute<RowDataPacket[]>(
+      'SELECT id FROM transaction_types WHERE id = ? AND is_active = 1',
+      [input.data.transactionTypeId]
+    );
+    if (!services.length) {
+      await connection.rollback();
+      res.status(400).json({ error: 'The selected service is unavailable.' });
+      return;
+    }
+    if (Number(tickets[0].transaction_type_id) !== input.data.transactionTypeId) {
+      await connection.execute(
+        'UPDATE queues SET transaction_type_id = ? WHERE id = ?',
+        [input.data.transactionTypeId, id.data]
+      );
+      await appendHistory(connection, id.data, null, 'service_changed', {
+        fromTransactionTypeId: Number(tickets[0].transaction_type_id),
+        toTransactionTypeId: input.data.transactionTypeId
+      });
+    }
+    await connection.commit();
+    io.emit('queue:updated', await getDisplayQueue());
+    res.json({ id: id.data, transactionTypeId: input.data.transactionTypeId });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}));
+
+app.delete('/api/student/tickets/:id', allowRoles('student'), asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Choose a valid ticket.' });
+    return;
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [tickets] = await connection.execute<RowDataPacket[]>(
+      'SELECT status FROM queues WHERE id = ? AND student_id = ? FOR UPDATE',
+      [id.data, req.user!.id]
+    );
+    if (!tickets.length) {
+      await connection.rollback();
+      res.status(404).json({ error: 'Ticket not found.' });
+      return;
+    }
+    if (tickets[0].status !== 'waiting') {
+      await connection.rollback();
+      res.status(409).json({ error: 'Only unserved tickets can be cancelled.' });
+      return;
+    }
+    await connection.execute(
+      "UPDATE queues SET status = 'cancelled' WHERE id = ?",
+      [id.data]
+    );
+    await appendHistory(connection, id.data, null, 'cancelled');
+    await connection.commit();
+    io.emit('queue:updated', await getDisplayQueue());
+    res.json({ id: id.data, status: 'cancelled' });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }));
 
 app.get('/api/student/queue-preview', allowRoles('student'), asyncRoute(async (req, res) => {
@@ -404,6 +512,30 @@ app.get('/api/admin/overview', allowRoles('admin'), asyncRoute(async (_req, res)
   res.json({ analytics, capacities, counters, transactionTypes: types, staff });
 }));
 
+app.get('/api/admin/service-calendar', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const input = z.object({
+    from: z.string().date(),
+    to: z.string().date()
+  }).safeParse({ from: req.query.from, to: req.query.to });
+  if (!input.success || input.data.from > input.data.to) {
+    res.status(400).json({ error: 'Choose a valid service calendar date range.' });
+    return;
+  }
+  const span = (Date.parse(`${input.data.to}T00:00:00Z`) - Date.parse(`${input.data.from}T00:00:00Z`)) / 86400000;
+  if (span > 41) {
+    res.status(400).json({ error: 'Service calendar ranges cannot exceed 42 days.' });
+    return;
+  }
+  const [bookings] = await pool.execute<RowDataPacket[]>(
+    `SELECT DATE_FORMAT(scheduled_date, '%Y-%m-%d') AS scheduled_date, COUNT(*) AS booked
+     FROM queues
+     WHERE scheduled_date BETWEEN ? AND ? AND status != 'cancelled'
+     GROUP BY scheduled_date`,
+    [input.data.from, input.data.to]
+  );
+  res.json({ bookings });
+}));
+
 app.put('/api/admin/capacity/:weekday', allowRoles('admin'), asyncRoute(async (req, res) => {
   const weekday = z.coerce.number().int().min(0).max(6).safeParse(req.params.weekday);
   const input = z.object({
@@ -419,6 +551,7 @@ app.put('/api/admin/capacity/:weekday', allowRoles('admin'), asyncRoute(async (r
      ON DUPLICATE KEY UPDATE max_students = VALUES(max_students), is_open = VALUES(is_open)`,
     [weekday.data, input.data.maxStudents, input.data.isOpen]
   );
+  io.emit('settings:updated', { type: 'capacity', weekday: weekday.data });
   res.json({ weekday: weekday.data, ...input.data });
 }));
 
@@ -583,6 +716,63 @@ app.put('/api/admin/students/:id', allowRoles('admin'), asyncRoute(async (req, r
   }
 }));
 
+app.delete('/api/admin/students', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const input = z.object({
+    ids: z.array(z.coerce.number().int().positive()).min(1).max(200)
+  }).safeParse(req.body);
+  if (!input.success || new Set(input.data.ids).size !== input.data.ids.length) {
+    res.status(400).json({ error: 'Select one or more valid student accounts.' });
+    return;
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const placeholders = input.data.ids.map(() => '?').join(', ');
+    const [students] = await connection.execute<RowDataPacket[]>(
+      `SELECT id, full_name FROM students WHERE id IN (${placeholders}) FOR UPDATE`,
+      input.data.ids
+    );
+    if (students.length !== input.data.ids.length) {
+      await connection.rollback();
+      res.status(404).json({ error: 'One or more selected student accounts could not be found.' });
+      return;
+    }
+
+    const [studentsWithHistory] = await connection.execute<RowDataPacket[]>(
+      `SELECT DISTINCT student_id FROM queues WHERE student_id IN (${placeholders})`,
+      input.data.ids
+    );
+    if (studentsWithHistory.length) {
+      const blockedIds = new Set(studentsWithHistory.map((student) => Number(student.student_id)));
+      const blockedNames = students
+        .filter((student) => blockedIds.has(Number(student.id)))
+        .map((student) => String(student.full_name));
+      await connection.rollback();
+      res.status(409).json({
+        error: `${blockedNames.join(', ')} ${blockedNames.length === 1 ? 'has' : 'have'} queue history and cannot be deleted. No accounts were deleted.`
+      });
+      return;
+    }
+
+    await connection.execute(
+      `DELETE FROM students WHERE id IN (${placeholders})`,
+      input.data.ids
+    );
+    await connection.commit();
+    res.json({ ids: input.data.ids });
+  } catch (error) {
+    await connection.rollback();
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ER_ROW_IS_REFERENCED_2') {
+      res.status(409).json({ error: 'A selected student has queue history and cannot be deleted. No accounts were deleted.' });
+      return;
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+}));
+
 app.delete('/api/admin/students/:id', allowRoles('admin'), asyncRoute(async (req, res) => {
   const id = z.coerce.number().int().positive().safeParse(req.params.id);
   if (!id.success) {
@@ -614,6 +804,44 @@ app.delete('/api/admin/students/:id', allowRoles('admin'), asyncRoute(async (req
       return;
     }
     throw error;
+  }
+}));
+
+app.patch('/api/admin/students/status', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const input = z.object({
+    ids: z.array(z.coerce.number().int().positive()).min(1).max(200),
+    isActive: z.boolean()
+  }).safeParse(req.body);
+  if (!input.success || new Set(input.data.ids).size !== input.data.ids.length) {
+    res.status(400).json({ error: 'Select one or more valid student accounts.' });
+    return;
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const placeholders = input.data.ids.map(() => '?').join(', ');
+    const [students] = await connection.execute<RowDataPacket[]>(
+      `SELECT id FROM students WHERE id IN (${placeholders}) FOR UPDATE`,
+      input.data.ids
+    );
+    if (students.length !== input.data.ids.length) {
+      await connection.rollback();
+      res.status(404).json({ error: 'One or more selected student accounts could not be found.' });
+      return;
+    }
+
+    await connection.execute(
+      `UPDATE students SET is_active = ? WHERE id IN (${placeholders})`,
+      [input.data.isActive, ...input.data.ids]
+    );
+    await connection.commit();
+    res.json({ ids: input.data.ids, isActive: input.data.isActive });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
 }));
 
@@ -822,7 +1050,7 @@ app.delete('/api/operator/tickets/:id', staffRoles, asyncRoute(async (req, res) 
 }));
 
 app.patch('/api/admin/:resource/:id/status', allowRoles('admin'), asyncRoute(async (req, res) => {
-  const resource = z.enum(['staff', 'counters', 'transaction-types']).safeParse(req.params.resource);
+  const resource = z.enum(['staff', 'students', 'counters', 'transaction-types']).safeParse(req.params.resource);
   const id = z.coerce.number().int().positive().safeParse(req.params.id);
   const input = z.object({ isActive: z.boolean() }).safeParse(req.body);
   if (!resource.success || !id.success || !input.success) {
@@ -831,6 +1059,7 @@ app.patch('/api/admin/:resource/:id/status', allowRoles('admin'), asyncRoute(asy
   }
   const table = {
     staff: 'staff',
+    students: 'students',
     counters: 'counters',
     'transaction-types': 'transaction_types'
   }[resource.data];

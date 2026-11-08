@@ -60,12 +60,15 @@ CREATE TABLE IF NOT EXISTS queues (
   transaction_type_id BIGINT UNSIGNED NOT NULL,
   scheduled_date DATE NOT NULL,
   status ENUM('waiting', 'serving', 'completed', 'cancelled', 'transferred') NOT NULL DEFAULT 'waiting',
+  active_ticket_number VARCHAR(20) GENERATED ALWAYS AS (
+    CASE WHEN status = 'cancelled' THEN NULL ELSE ticket_number END
+  ) STORED,
   counter_id BIGINT UNSIGNED NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   served_at TIMESTAMP NULL,
   completed_at TIMESTAMP NULL,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT uq_ticket_number UNIQUE (ticket_number),
+  CONSTRAINT uq_active_ticket_number UNIQUE (active_ticket_number),
   CONSTRAINT fk_queue_student FOREIGN KEY (student_id) REFERENCES students(id),
   CONSTRAINT fk_queue_type FOREIGN KEY (transaction_type_id) REFERENCES transaction_types(id),
   CONSTRAINT fk_queue_counter FOREIGN KEY (counter_id) REFERENCES counters(id),

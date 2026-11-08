@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { io } from 'socket.io-client';
 import {
   ArrowRight, ArrowUpRight, Bell, CalendarDays, Camera, Check, CheckCircle2, Download,
-  ChevronDown, CircleHelp, Clock3, Command, CreditCard, FileText, GraduationCap, LayoutDashboard,
+  ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Command, CreditCard, FileText, GraduationCap, LayoutDashboard,
   LogOut, Menu, Moon, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sun,
   Ticket, TicketCheck, Trash2, Users, WalletCards, X
 } from 'lucide-react';
@@ -21,8 +21,10 @@ type User = {
   username?: string;
   profilePhoto?: string | null;
 };
+type PhotoCropSelection = { file: File; url: string; width: number; height: number };
 type TicketRow = {
   id: number; ticket_number: string; scheduled_date: string; status: string; created_at: string;
+  transaction_type_id?: number;
   served_at?: string | null; completed_at?: string | null; counter_id?: number | null;
   counter_name?: string | null; transaction_name: string; student_name?: string; school_id?: string;
 };
@@ -68,6 +70,12 @@ function shortDate(date: string) {
   return new Date(`${date.slice(0, 10)}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+function serviceWeekRange(date: Date) {
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate() - date.getDay());
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  return { start, end, from: datePart(start), to: datePart(end) };
+}
+
 function dateTime(value?: string | null) {
   return value ? new Date(value.replace(' ', 'T') + (value.includes('Z') ? '' : 'Z')).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—';
 }
@@ -86,19 +94,24 @@ function CampusMark() {
   return <span className="brand-icon" aria-hidden="true"><TicketCheck className="brand-mark-ticket" size={18} /><GraduationCap className="brand-mark-cap" size={12} /></span>;
 }
 
-async function prepareProfilePhoto(file: File): Promise<Blob> {
+const PROFILE_CROP_SIZE = 240;
+
+async function prepareProfilePhoto(file: File, width: number, height: number, zoom: number, offset: { x: number; y: number }): Promise<Blob> {
   if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
     throw new Error('Choose a JPEG, PNG, or WebP image.');
   }
   const image = await createImageBitmap(file);
   try {
-    const scale = Math.min(1, 512 / Math.max(image.width, image.height));
+    const scale = Math.max(PROFILE_CROP_SIZE / width, PROFILE_CROP_SIZE / height) * zoom;
+    const cropSize = PROFILE_CROP_SIZE / scale;
+    const cropX = (width - cropSize) / 2 - offset.x / scale;
+    const cropY = (height - cropSize) / 2 - offset.y / scale;
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.width * scale));
-    canvas.height = Math.max(1, Math.round(image.height * scale));
+    canvas.width = 512;
+    canvas.height = 512;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('This image could not be processed on your device.');
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    context.drawImage(image, cropX, cropY, cropSize, cropSize, 0, 0, canvas.width, canvas.height);
     const compressed = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((blob) => {
         if (blob) resolve(blob);
@@ -228,6 +241,20 @@ function App() {
       .then((data) => setServices(data.transactionTypes))
       .catch((error: Error) => setNotice(error.message));
   }, [api]);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    api<{ user: User }>('/me')
+      .then(({ user: profile }) => {
+        if (!active) return;
+        setUser(profile);
+      })
+      .catch((error: Error) => {
+        if (active) setNotice(error.message);
+      });
+    return () => { active = false; };
+  }, [api, token]);
 
   if (isDisplay) return <DisplayScreen darkMode={darkMode} onToggleTheme={toggleTheme} liveHighlights={liveHighlights} />;
   if (!token || !user) {
@@ -400,10 +427,11 @@ function Topbar({
 }) {
   return (
     <header className="topbar">
-      <div className="topbar-title"><div className="breadcrumb">{breadcrumbs ?? (user.role === 'student' ? 'STUDENT PORTAL' : 'FINANCE OFFICE')}</div><h1>{title}</h1></div>
-      <div className="topbar-actions">{user.role === 'student'
-        ? <span className="status-chip"><i /> System operational</span>
-        : <button className={`status-chip live-highlights-toggle ${liveHighlights ? 'is-on' : 'is-off'}`} type="button" aria-label={`System operational. Live highlights ${liveHighlights ? 'on' : 'off'}`} aria-pressed={liveHighlights} onClick={onToggleLiveHighlights} title="Toggle live icon highlights"><i /> System operational</button>}
+      <div className="topbar-title">{user.role === 'student'
+        ? <h1>STUDENT PORTAL</h1>
+        : <><div className="breadcrumb">{breadcrumbs ?? 'FINANCE OFFICE'}</div><h1>{title}</h1></>}</div>
+      <div className="topbar-actions">{user.role !== 'student'
+        && <button className={`status-chip live-highlights-toggle ${liveHighlights ? 'is-on' : 'is-off'}`} type="button" aria-label={`System operational. Live highlights ${liveHighlights ? 'on' : 'off'}`} aria-pressed={liveHighlights} onClick={onToggleLiveHighlights} title="Toggle live icon highlights"><i /> System operational</button>}
         <ThemeToggle darkMode={darkMode} onToggle={onToggleTheme} /><button className="icon-button" aria-label="Notifications"><Bell size={17} /><i className="notification-dot" /></button><button className="topbar-account-button" type="button" onClick={onOpenAccount} aria-label="Open profile"><div className="avatar">{user.profilePhoto ? <img src={user.profilePhoto} alt="" /> : initials(user.displayName)}</div></button></div>
     </header>
   );
@@ -437,13 +465,25 @@ function Layout({ user, onSignOut, api, title, breadcrumbs, children, darkMode, 
   const [activeSection, setActiveSection] = useState('overview');
   const [accountOpen, setAccountOpen] = useState(false);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [photoRemoveConfirmOpen, setPhotoRemoveConfirmOpen] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [accountDetails, setAccountDetails] = useState<User | null>(null);
   const [profileUser, setProfileUser] = useState(user);
   const [accountLoading, setAccountLoading] = useState(false);
   const [accountError, setAccountError] = useState('');
   const [photoError, setPhotoError] = useState('');
   const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoRemoving, setPhotoRemoving] = useState(false);
+  const [cropSelection, setCropSelection] = useState<PhotoCropSelection | null>(null);
+  const [cropZoom, setCropZoom] = useState(1);
+  const [cropOffset, setCropOffset] = useState({ x: 0, y: 0 });
+  const cropDragRef = useRef<{ pointerX: number; pointerY: number; offsetX: number; offsetY: number } | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { setProfileUser(user); }, [user]);
+  useEffect(() => () => {
+    if (cropSelection) URL.revokeObjectURL(cropSelection.url);
+  }, [cropSelection]);
 
   useEffect(() => {
     if (!accountOpen) return;
@@ -465,13 +505,33 @@ function Layout({ user, onSignOut, api, title, breadcrumbs, children, darkMode, 
     return () => { active = false; };
   }, [accountOpen, api]);
 
-  const uploadProfilePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
+  const selectProfilePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
     if (!file) return;
     setPhotoError('');
+    try {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        throw new Error('Choose a JPEG, PNG, or WebP image.');
+      }
+      const image = await createImageBitmap(file);
+      const url = URL.createObjectURL(file);
+      setCropSelection({ file, url, width: image.width, height: image.height });
+      setCropZoom(1);
+      setCropOffset({ x: 0, y: 0 });
+      image.close();
+    } catch (error) {
+      setPhotoError(error instanceof Error ? error.message : 'This image could not be opened.');
+    } finally {
+      if (photoInputRef.current) photoInputRef.current.value = '';
+    }
+  };
+
+  const uploadProfilePhoto = async () => {
+    if (!cropSelection) return;
+    setPhotoError('');
     setPhotoUploading(true);
     try {
-      const photo = await prepareProfilePhoto(file);
+      const photo = await prepareProfilePhoto(cropSelection.file, cropSelection.width, cropSelection.height, cropZoom, cropOffset);
       const result = await api<{ profilePhoto: string }>('/me/photo', {
         method: 'PUT',
         headers: { 'Content-Type': 'image/jpeg' },
@@ -479,22 +539,57 @@ function Layout({ user, onSignOut, api, title, breadcrumbs, children, darkMode, 
       });
       setAccountDetails((current) => current ? { ...current, profilePhoto: result.profilePhoto } : current);
       setProfileUser((current) => ({ ...current, profilePhoto: result.profilePhoto }));
+      setCropSelection(null);
     } catch (error) {
       setPhotoError(error instanceof Error ? error.message : 'Your profile picture could not be uploaded.');
     } finally {
       setPhotoUploading(false);
-      if (photoInputRef.current) photoInputRef.current.value = '';
     }
+  };
+
+  const removeProfilePhoto = async () => {
+    setPhotoError('');
+    setPhotoRemoving(true);
+    try {
+      await api('/me/photo', { method: 'DELETE' });
+      setAccountDetails((current) => current ? { ...current, profilePhoto: null } : current);
+      setProfileUser((current) => ({ ...current, profilePhoto: null }));
+      setPhotoRemoveConfirmOpen(false);
+    } catch (error) {
+      setPhotoError(error instanceof Error ? error.message : 'Your profile picture could not be removed.');
+    } finally {
+      setPhotoRemoving(false);
+    }
+  };
+
+  const cropScale = cropSelection
+    ? Math.max(PROFILE_CROP_SIZE / cropSelection.width, PROFILE_CROP_SIZE / cropSelection.height) * cropZoom
+    : 1;
+  const updateCropOffset = (x: number, y: number) => {
+    if (!cropSelection) return;
+    const maxX = Math.max(0, (cropSelection.width * cropScale - PROFILE_CROP_SIZE) / 2);
+    const maxY = Math.max(0, (cropSelection.height * cropScale - PROFILE_CROP_SIZE) / 2);
+    setCropOffset({ x: Math.max(-maxX, Math.min(maxX, x)), y: Math.max(-maxY, Math.min(maxY, y)) });
   };
 
   useEffect(() => {
     if (!accountOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !signOutConfirmOpen) setAccountOpen(false);
+      if (event.key !== 'Escape' || signOutConfirmOpen) return;
+      if (photoRemoveConfirmOpen) {
+        setPhotoRemoveConfirmOpen(false);
+        return;
+      }
+      if (photoPreview) {
+        setPhotoPreview(null);
+        return;
+      }
+      if (cropSelection) setCropSelection(null);
+      else setAccountOpen(false);
     };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [accountOpen, signOutConfirmOpen]);
+  }, [accountOpen, cropSelection, photoPreview, photoRemoveConfirmOpen, signOutConfirmOpen]);
 
   useEffect(() => {
     if (!signOutConfirmOpen) return;
@@ -588,11 +683,16 @@ function Layout({ user, onSignOut, api, title, breadcrumbs, children, darkMode, 
             </header>
             <div className="account-identity">
               <div className="profile-photo-wrap">
-                <div className="avatar avatar-large">{accountDetails?.profilePhoto ? <img src={accountDetails.profilePhoto} alt="" /> : initials(accountDetails?.displayName ?? user.displayName)}</div>
-                <input ref={photoInputRef} className="profile-photo-input" id="profile-photo-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void uploadProfilePhoto(event)} disabled={photoUploading} />
-                <label className={`profile-photo-button ${photoUploading ? 'is-uploading' : ''}`} htmlFor="profile-photo-input">
-                  <Camera size={13} /> {photoUploading ? 'Uploading…' : accountDetails?.profilePhoto ? 'Change photo' : 'Add photo'}
-                </label>
+                {accountDetails?.profilePhoto
+                  ? <button className="avatar avatar-large avatar-preview-trigger" type="button" aria-label="View full profile photo" onClick={() => setPhotoPreview(accountDetails.profilePhoto ?? null)}><img src={accountDetails.profilePhoto} alt="" /></button>
+                  : <div className="avatar avatar-large">{initials(accountDetails?.displayName ?? user.displayName)}</div>}
+                {accountDetails?.profilePhoto && <button className="profile-photo-remove" type="button" aria-label="Remove profile picture" title="Remove profile picture" onClick={() => { setPhotoError(''); setPhotoRemoveConfirmOpen(true); }} disabled={photoUploading || photoRemoving}><X size={13} /></button>}
+                <input ref={photoInputRef} className="profile-photo-input" id="profile-photo-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void selectProfilePhoto(event)} disabled={photoUploading || photoRemoving} />
+                <div className="profile-photo-actions">
+                  <label className={`profile-photo-button ${photoUploading || photoRemoving ? 'is-uploading' : ''}`} htmlFor="profile-photo-input">
+                    <Camera size={13} /> {accountDetails?.profilePhoto ? 'Change photo' : 'Add photo'}
+                  </label>
+                </div>
               </div>
               <div><strong>{accountDetails?.displayName ?? user.displayName}</strong><span>{accountDetails?.role ?? user.role}</span></div>
             </div>
@@ -608,6 +708,76 @@ function Layout({ user, onSignOut, api, title, breadcrumbs, children, darkMode, 
               </dl>
             )}
             <button className="account-sign-out" type="button" onClick={requestSignOut}><LogOut size={17} /> Sign out</button>
+          </section>
+        </div>
+      )}
+      {cropSelection && (
+        <div className="crop-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !photoUploading) setCropSelection(null);
+        }}>
+          <section className="crop-dialog" role="dialog" aria-modal="true" aria-labelledby="photo-crop-title">
+            <header className="account-dialog-header">
+              <div><span className="account-eyebrow">PROFILE PHOTO</span><h2 id="photo-crop-title">Crop your photo</h2></div>
+              <button className="account-close" type="button" aria-label="Cancel photo crop" disabled={photoUploading} onClick={() => setCropSelection(null)}><X size={19} /></button>
+            </header>
+            <p className="crop-help">Drag to reposition, then adjust the zoom.</p>
+            {photoError && <p className="account-error" role="alert">{photoError}</p>}
+            <div className="photo-crop-viewport" onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              cropDragRef.current = { pointerX: event.clientX, pointerY: event.clientY, offsetX: cropOffset.x, offsetY: cropOffset.y };
+            }} onPointerMove={(event) => {
+              const drag = cropDragRef.current;
+              if (drag && event.currentTarget.hasPointerCapture(event.pointerId)) {
+                updateCropOffset(drag.offsetX + event.clientX - drag.pointerX, drag.offsetY + event.clientY - drag.pointerY);
+              }
+            }} onPointerUp={() => { cropDragRef.current = null; }} onPointerCancel={() => { cropDragRef.current = null; }}>
+              <img src={cropSelection.url} alt="Selected photo crop preview" draggable={false} style={{
+                width: cropSelection.width * cropScale,
+                height: cropSelection.height * cropScale,
+                left: '50%',
+                top: '50%',
+                transform: `translate(calc(-50% + ${cropOffset.x}px), calc(-50% + ${cropOffset.y}px))`
+              }} />
+            </div>
+            <label className="crop-zoom-label" htmlFor="photo-crop-zoom">Zoom</label>
+            <input id="photo-crop-zoom" className="crop-zoom" type="range" min="1" max="3" step="0.01" value={cropZoom} onChange={(event) => {
+              const zoom = Number(event.target.value);
+              setCropZoom(zoom);
+              const scale = Math.max(PROFILE_CROP_SIZE / cropSelection.width, PROFILE_CROP_SIZE / cropSelection.height) * zoom;
+              const maxX = Math.max(0, (cropSelection.width * scale - PROFILE_CROP_SIZE) / 2);
+              const maxY = Math.max(0, (cropSelection.height * scale - PROFILE_CROP_SIZE) / 2);
+              setCropOffset((current) => ({ x: Math.max(-maxX, Math.min(maxX, current.x)), y: Math.max(-maxY, Math.min(maxY, current.y)) }));
+            }} disabled={photoUploading} />
+            <div className="crop-actions">
+              <button className="signout-cancel" type="button" disabled={photoUploading} onClick={() => setCropSelection(null)}>Cancel</button>
+              <button className="crop-save" type="button" disabled={photoUploading} onClick={() => void uploadProfilePhoto()}>{photoUploading ? 'Saving…' : 'Save photo'}</button>
+            </div>
+          </section>
+        </div>
+      )}
+      {photoPreview && (
+        <div className="photo-preview-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setPhotoPreview(null);
+        }}>
+          <section className="photo-preview-dialog" role="dialog" aria-modal="true" aria-label="Full profile photo">
+            <button className="photo-preview-close" type="button" aria-label="Close full photo" onClick={() => setPhotoPreview(null)}><X size={20} /></button>
+            <img src={photoPreview} alt={`${accountDetails?.displayName ?? user.displayName}'s profile photo`} />
+          </section>
+        </div>
+      )}
+      {photoRemoveConfirmOpen && (
+        <div className="signout-backdrop photo-remove-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !photoRemoving) setPhotoRemoveConfirmOpen(false);
+        }}>
+          <section className="signout-dialog" role="dialog" aria-modal="true" aria-labelledby="photo-remove-title" aria-describedby="photo-remove-description">
+            <div className="signout-icon"><Trash2 size={19} /></div>
+            <h2 id="photo-remove-title">Remove profile photo?</h2>
+            <p id="photo-remove-description">Your profile photo will be deleted and your initials will be shown instead.</p>
+            {photoError && <p className="account-error" role="alert">{photoError}</p>}
+            <div className="signout-actions">
+              <button className="signout-cancel" type="button" disabled={photoRemoving} onClick={() => setPhotoRemoveConfirmOpen(false)}>Cancel</button>
+              <button className="signout-confirm" type="button" disabled={photoRemoving} onClick={() => void removeProfilePhoto()}>{photoRemoving ? 'Removing…' : 'Remove photo'}</button>
+            </div>
           </section>
         </div>
       )}
@@ -702,16 +872,21 @@ function ActionMenu({ label, onEdit, onDelete, editDisabled = false, deleteDisab
   </>;
 }
 
-function TicketTable({ rows, staff = false, showActions = true, onAction, onEditTicket, onDeleteTicket }: {
+function TicketTable({ rows, staff = false, showActions = true, studentActions = false, emptyMessage, onAction, onEditTicket, onDeleteTicket, onStudentEdit, onStudentCancel }: {
   rows: TicketRow[]; staff?: boolean; showActions?: boolean;
+  studentActions?: boolean;
+  emptyMessage?: string;
   onAction?: (action: 'next' | 'recall' | 'complete' | 'transfer', row: TicketRow) => void;
   onEditTicket?: (row: TicketRow) => void;
   onDeleteTicket?: (row: TicketRow) => void;
+  onStudentEdit?: (row: TicketRow) => void;
+  onStudentCancel?: (row: TicketRow) => void;
 }) {
-  if (!rows.length) return <div className="empty-state"><div className="empty-icon"><Ticket size={22} /></div><strong>No tickets yet</strong><span>When tickets are created, they'll appear here.</span></div>;
+  if (!rows.length) return <div className="empty-state"><div className="empty-icon"><Ticket size={22} /></div><strong>{emptyMessage ?? 'No tickets yet'}</strong><span>{emptyMessage ? 'All tickets for this date have been served.' : 'When tickets are created, they’ll appear here.'}</span></div>;
   return (
-    <div className="table-wrap"><table><thead><tr>{staff && <th>STUDENT</th>}<th>TICKET</th><th>SERVICE</th>{staff && <th>WAIT TIME</th>}<th>DATE</th><th>STATUS</th>{staff && showActions && <th>ACTION</th>}</tr></thead>
-      <tbody>{rows.map((row) => <tr key={row.id}>{staff && <td><div className="student-cell"><div className="avatar avatar-table">{initials(row.student_name ?? '?')}</div><span><strong>{row.student_name}</strong><small>{row.school_id}</small></span></div></td>}
+    <div className="table-wrap"><table><thead><tr>{staff && <th>STUDENT</th>}<th>TICKET</th><th>SERVICE</th>{staff && <th>WAIT TIME</th>}<th>DATE</th><th>STATUS</th>{(staff && showActions || studentActions) && <th>ACTION</th>}</tr></thead>
+      <tbody>{rows.map((row) => <tr key={row.id}>
+        {staff && <td><div className="student-cell"><div className="avatar avatar-table">{initials(row.student_name ?? '?')}</div><span><strong>{row.student_name}</strong><small>{row.school_id}</small></span></div></td>}
         <td><span className="ticket-code">{row.ticket_number}</span></td><td>{row.transaction_name}</td>{staff && <td className="wait-cell">{row.status === 'waiting' ? <><Clock3 size={14} /> {elapsed(row.created_at)}</> : row.status === 'serving' ? 'In service' : dateTime(row.served_at)}</td>}
         <td>{shortDate(row.scheduled_date)}</td><td><Status value={row.status} />{!staff && row.status === 'serving' && row.counter_name && <span className="student-serving-counter">Window: {row.counter_name}</span>}</td>
         {staff && showActions && <td>{onEditTicket && onDeleteTicket
@@ -722,7 +897,12 @@ function TicketTable({ rows, staff = false, showActions = true, onAction, onEdit
             <button className="tiny-button tiny-primary" onClick={() => onAction?.('complete', row)}><Check size={13} /> Complete</button>
             <button className="tiny-button" title="Transfer" onClick={() => onAction?.('transfer', row)}><ArrowRight size={13} /></button>
           </>}
-        </div> : <button className="more-button" aria-label="More actions"><MoreHorizontal size={18} /></button>}</td>}</tr>)}</tbody>
+        </div> : <button className="more-button" aria-label="More actions"><MoreHorizontal size={18} /></button>}</td>}
+        {studentActions && <td>{row.status === 'waiting' ? <div className="row-actions">
+          <button className="tiny-button" type="button" onClick={() => onStudentEdit?.(row)}><Pencil size={12} /> Edit</button>
+          <button className="tiny-button tiny-danger" type="button" onClick={() => onStudentCancel?.(row)}><Trash2 size={12} /> Cancel</button>
+        </div> : <span className="student-ticket-no-action">—</span>}</td>}
+      </tr>)}</tbody>
     </table></div>
   );
 }
@@ -736,12 +916,30 @@ function StudentApp({ user, onSignOut, api, services, notice, clearNotice, darkM
   const [selection, setSelection] = useState('');
   const [ticketNotice, setTicketNotice] = useState<TicketNotice | null>(null);
   const [error, setError] = useState('');
+  const [ticketActionError, setTicketActionError] = useState('');
+  const [editingTicket, setEditingTicket] = useState<TicketRow | null>(null);
+  const [editServiceId, setEditServiceId] = useState('');
+  const [savingTicketEdit, setSavingTicketEdit] = useState(false);
+  const [cancellingTicket, setCancellingTicket] = useState<TicketRow | null>(null);
+  const [savingTicketCancellation, setSavingTicketCancellation] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [averageWait, setAverageWait] = useState<number | string | null>(null);
   const [averageWaitError, setAverageWaitError] = useState(false);
   const [queuePreview, setQueuePreview] = useState<StudentQueuePreview | null>(null);
   const [queuePreviewError, setQueuePreviewError] = useState('');
   const load = useCallback(() => api<{ tickets: TicketRow[] }>('/student/tickets').then((data) => setTickets(data.tickets)), [api]);
+  const refreshTickets = async () => {
+    setRefreshing(true);
+    setError('');
+    try {
+      await load();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Tickets could not be refreshed.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
   useEffect(() => { load().catch((caught: Error) => setError(caught.message)); }, [load]);
   const loadQueuePreview = useCallback(async () => {
     try {
@@ -800,6 +998,58 @@ function StudentApp({ user, onSignOut, api, services, notice, clearNotice, darkM
     finally { setLoading(false); }
   }
 
+  const openTicketEdit = (ticket: TicketRow) => {
+    setTicketActionError('');
+    setEditServiceId(String(ticket.transaction_type_id ?? ''));
+    setEditingTicket(ticket);
+  };
+
+  const saveTicketEdit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!editingTicket || !editServiceId) return;
+    setTicketActionError('');
+    setSavingTicketEdit(true);
+    try {
+      await api(`/student/tickets/${editingTicket.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ transactionTypeId: Number(editServiceId) })
+      });
+      setEditingTicket(null);
+      await Promise.all([load(), loadQueuePreview()]);
+    } catch (caught) {
+      setTicketActionError(caught instanceof Error ? caught.message : 'Ticket could not be updated.');
+    } finally {
+      setSavingTicketEdit(false);
+    }
+  };
+
+  const cancelStudentTicket = async () => {
+    if (!cancellingTicket) return;
+    setTicketActionError('');
+    setSavingTicketCancellation(true);
+    try {
+      await api(`/student/tickets/${cancellingTicket.id}`, { method: 'DELETE' });
+      setCancellingTicket(null);
+      await Promise.all([load(), loadQueuePreview()]);
+    } catch (caught) {
+      setTicketActionError(caught instanceof Error ? caught.message : 'Ticket could not be cancelled.');
+    } finally {
+      setSavingTicketCancellation(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!editingTicket && !cancellingTicket) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || savingTicketEdit || savingTicketCancellation) return;
+      setEditingTicket(null);
+      setCancellingTicket(null);
+      setTicketActionError('');
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [editingTicket, cancellingTicket, savingTicketEdit, savingTicketCancellation]);
+
   return (
     <Layout user={user} onSignOut={onSignOut} api={api} title="Your queue, your time." darkMode={darkMode} onToggleTheme={onToggleTheme} liveHighlights={liveHighlights} onToggleLiveHighlights={onToggleLiveHighlights}>
       <Notice message={notice} clear={clearNotice} />
@@ -809,11 +1059,32 @@ function StudentApp({ user, onSignOut, api, services, notice, clearNotice, darkM
           <form className="ticket-form" onSubmit={submitTicket}><label htmlFor="service">What do you need help with?</label><div className="ticket-form-row"><select id="service" value={selection} onChange={(event) => setSelection(event.target.value)} required><option value="">Choose a service</option>{services.map((service) => <option key={service.id} value={service.id}>{service.name}</option>)}</select><button className="button button-primary" disabled={loading || !selection}>{loading ? 'Getting your ticket…' : <>Get a queue number <ArrowRight size={16} /></>}</button></div></form>
           {error && <div className="inline-error">{error}</div>}
         </div>
-        <div className="hero-art"><div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" /><div className="art-sun" /><div className="art-card"><div className="art-ticket-head"><span className="art-mini-brand"><Command size={12} /> CAMPUS QUEUE</span><span className={`art-live ${liveHighlights ? 'is-highlighted' : ''}`}><i /> LIVE</span></div><div className="art-ticket-number">{queuePreviewError ? '—' : queuePreview?.ticketNumber ?? '—'}</div><div className="art-ticket-service">{queuePreview?.transactionName ?? (queuePreview?.isIssued ? 'Your queue ticket' : queuePreview?.ticketNumber ? 'Next available ticket' : queuePreviewError ? 'Queue status unavailable' : 'No tickets available')}</div>{queuePreview?.status === 'serving' && <div className="art-ticket-counter">NOW SERVING AT {queuePreview.counterName ?? 'COUNTER NOT ASSIGNED'}</div>}<div className="art-ticket-divider"><i /><i /></div><div className="art-ticket-foot"><span>{queuePreview?.isIssued ? 'YOUR PLACE IN LINE' : 'NEXT PLACE IN LINE'}</span><span>{queuePreviewError ? '—' : queuePreview?.status === 'serving' ? 'NOW' : queuePreview?.position != null && queuePreview.total != null ? <>{String(queuePreview.position).padStart(2, '0')} <small>/ {String(queuePreview.total).padStart(2, '0')}</small></> : '—'}</span></div></div><div className="art-float float-top"><span className="float-check">{queuePreview?.isIssued ? <Check size={14} /> : <Ticket size={14} />}</span>{queuePreview?.isIssued ? "You're all set!" : queuePreviewError ? 'Queue status unavailable' : queuePreview?.ticketNumber ? 'Next ticket preview' : 'No tickets available'}</div><div className="art-float float-bottom" aria-live="polite"><Clock3 size={15} /> {averageWaitError ? 'Wait time unavailable' : averageWait == null ? '— average wait' : `${averageWait}m average wait`}</div></div>
+        <div className="hero-art"><div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" /><div className="art-sun" /><div className="art-card"><div className="art-ticket-head"><span className="art-mini-brand"><Ticket size={12} /> CAMPUS QUEUE</span><span className={`art-live ${liveHighlights ? 'is-highlighted' : ''}`}><i /> LIVE</span></div><div className="art-ticket-number">{queuePreviewError ? '—' : queuePreview?.ticketNumber ?? '—'}</div><div className="art-ticket-service">{queuePreview?.transactionName ?? (queuePreview?.isIssued ? 'Your queue ticket' : queuePreview?.ticketNumber ? 'Next available ticket' : queuePreviewError ? 'Queue status unavailable' : 'No tickets available')}</div>{queuePreview?.status === 'serving' && <div className="art-ticket-counter">NOW SERVING AT {queuePreview.counterName ?? 'COUNTER NOT ASSIGNED'}</div>}<div className="art-ticket-divider"><i /><i /></div><div className="art-ticket-foot"><span>{queuePreview?.isIssued ? 'YOUR PLACE IN LINE' : 'NEXT PLACE IN LINE'}</span><span>{queuePreviewError ? '—' : queuePreview?.status === 'serving' ? 'NOW' : queuePreview?.position != null && queuePreview.total != null ? <>{String(queuePreview.position).padStart(2, '0')} <small>/ {String(queuePreview.total).padStart(2, '0')}</small></> : '—'}</span></div></div><div className="art-float float-top"><span className="float-check">{queuePreview?.isIssued ? <Check size={14} /> : <Ticket size={14} />}</span>{queuePreview?.isIssued ? "You're all set!" : queuePreviewError ? 'Queue status unavailable' : queuePreview?.ticketNumber ? 'Next ticket preview' : 'No tickets available'}</div><div className="art-float float-bottom" aria-live="polite"><Clock3 size={15} /> {averageWaitError ? 'Wait time unavailable' : averageWait == null ? '— average wait' : `${averageWait}m average wait`}</div></div>
       </section>
       {ticketNotice && <section className="confirmation-banner"><div className="confirmation-check"><CheckCircle2 size={19} /></div><div><strong>Your ticket is ready: <span className="ticket-code">{ticketNotice.ticketNumber}</span></strong><p>Scheduled for {prettyDate(ticketNotice.scheduledDate)}. We'll email you when your status changes.</p></div><button className="icon-button" onClick={() => setTicketNotice(null)}>×</button></section>}
-      <section className="section-block" id="tickets"><div className="section-heading"><div><div className="section-kicker">YOUR ACTIVITY</div><h2>Your tickets <span className="count-pill">{tickets.length}</span></h2></div><button className="text-button" onClick={() => load()}><RefreshCw size={14} /> Refresh</button></div>
-        <div className="card table-card"><TicketTable rows={tickets} /></div></section>
+      <section className="section-block" id="tickets"><div className="section-heading"><div><div className="section-kicker">YOUR ACTIVITY</div><h2>Your tickets <span className="count-pill">{tickets.length}</span></h2></div><button className={`text-button history-refresh-button ${refreshing ? 'is-refreshing' : ''}`} type="button" onClick={() => void refreshTickets()} disabled={refreshing} aria-busy={refreshing}><RefreshCw size={14} /> {refreshing ? 'Refreshing…' : 'Refresh'}</button></div>
+        <div className="card table-card"><TicketTable rows={tickets} studentActions={tickets.some((ticket) => ticket.status === 'waiting')} onStudentEdit={openTicketEdit} onStudentCancel={(ticket) => { setTicketActionError(''); setCancellingTicket(ticket); }} /></div></section>
+      {editingTicket && <div className="account-backdrop" role="presentation" onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !savingTicketEdit) setEditingTicket(null);
+      }}>
+        <section className="account-dialog student-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="student-ticket-edit-title">
+          <header className="account-dialog-header"><div><span className="account-eyebrow">EDIT TICKET</span><h2 id="student-ticket-edit-title">{editingTicket.ticket_number}</h2></div><button className="account-close" type="button" aria-label="Close ticket editor" disabled={savingTicketEdit} onClick={() => setEditingTicket(null)}><X size={19} /></button></header>
+          <form className="student-edit-form" onSubmit={(event) => void saveTicketEdit(event)}>
+            <label>Service<select value={editServiceId} onChange={(event) => setEditServiceId(event.target.value)} required disabled={savingTicketEdit}><option value="" disabled>Choose a service</option>{services.map((service) => <option key={service.id} value={service.id}>{service.name}</option>)}</select></label>
+            {ticketActionError && <div className="inline-error" role="alert">{ticketActionError}</div>}
+            <div className="student-edit-actions"><button className="student-edit-cancel" type="button" disabled={savingTicketEdit} onClick={() => setEditingTicket(null)}>Cancel</button><button className="button button-primary" type="submit" disabled={savingTicketEdit || !editServiceId}>{savingTicketEdit ? 'Saving…' : 'Save changes'}</button></div>
+          </form>
+        </section>
+      </div>}
+      {cancellingTicket && <div className="signout-backdrop" role="presentation" onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !savingTicketCancellation) setCancellingTicket(null);
+      }}>
+        <section className="signout-dialog" role="dialog" aria-modal="true" aria-labelledby="student-ticket-cancel-title" aria-describedby="student-ticket-cancel-description">
+          <div className="signout-icon"><Trash2 size={19} /></div><h2 id="student-ticket-cancel-title">Cancel ticket?</h2><p id="student-ticket-cancel-description">Ticket {cancellingTicket.ticket_number} will be cancelled and removed from the waiting queue.</p>
+          {ticketActionError && <div className="inline-error" role="alert">{ticketActionError}</div>}
+          <div className="signout-actions"><button className="signout-cancel" type="button" disabled={savingTicketCancellation} onClick={() => setCancellingTicket(null)}>Keep ticket</button><button className="signout-confirm" type="button" disabled={savingTicketCancellation} onClick={() => void cancelStudentTicket()}>{savingTicketCancellation ? 'Cancelling…' : 'Cancel ticket'}</button></div>
+        </section>
+      </div>}
       <div className="student-footnote"><ShieldCheck size={15} /> Your place is saved. You can close the page and check back any time. <a href={appPath('/display')}>See today's queue <ArrowUpRight size={13} /></a></div>
     </Layout>
   );
@@ -845,7 +1116,8 @@ function OperatorApp({ user, onSignOut, api, notice, clearNotice, darkMode, onTo
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Queue action failed.'); }
   }
 
-  const waiting = rows.filter((row) => row.status === 'waiting');
+  const queueRows = rows.filter((row) => row.status !== 'completed');
+  const waiting = queueRows.filter((row) => row.status === 'waiting');
   const serving = rows.find((row) => row.status === 'serving');
   return (
     <Layout user={user} onSignOut={onSignOut} api={api} title="Queue overview" darkMode={darkMode} onToggleTheme={onToggleTheme} liveHighlights={liveHighlights} onToggleLiveHighlights={onToggleLiveHighlights}>
@@ -859,7 +1131,7 @@ function OperatorApp({ user, onSignOut, api, notice, clearNotice, darkMode, onTo
         <StatCard label="NEXT IN LINE" value={waiting[0]?.ticket_number ?? '—'} detail={waiting[0]?.student_name ?? 'Queue is clear'} icon={<ArrowRight size={17} />} />
       </div>
       <div className="operator-toolbar"><div><div className="section-kicker">COUNTER CONTROLS</div><p className="toolbar-helper">Choose your counter, then call the next student.</p></div><div className="toolbar-controls"><select className="counter-select" value={counter} onChange={(event) => setCounter(event.target.value)}><option value="">Select counter</option>{counters.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button className="button button-primary" disabled={!counter || waiting.length === 0} onClick={() => action('next')}><ArrowRight size={16} /> Call next student</button></div></div>
-      <section className="section-block" id="queue"><div className="section-heading"><div><div className="section-kicker">LIVE QUEUE</div><h2>Students in line <span className="count-pill">{rows.length}</span></h2></div><button className="text-button" onClick={() => load()}><RefreshCw size={14} /> Refresh</button></div><div className="card table-card"><TicketTable rows={rows.slice(0, 10)} staff showActions onAction={(type, row) => action(type, row)} /></div></section>
+      <section className="section-block" id="queue"><div className="section-heading"><div><div className="section-kicker">LIVE QUEUE</div><h2>Students in line <span className="count-pill">{queueRows.length}</span></h2></div><button className="text-button" onClick={() => load()}><RefreshCw size={14} /> Refresh</button></div><div className="card table-card"><TicketTable rows={queueRows.slice(0, 10)} staff showActions emptyMessage="No active tickets" onAction={(type, row) => action(type, row)} /></div></section>
     </Layout>
   );
 }
@@ -1056,10 +1328,17 @@ function SettingsPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHighl
   liveHighlights: boolean; onToggleLiveHighlights: () => void;
 }) {
   const [capacities, setCapacities] = useState<Dashboard['capacities']>([]);
+  const [capacityDrafts, setCapacityDrafts] = useState<Record<number, number>>({});
+  const [calendarWeekStart, setCalendarWeekStart] = useState(() => serviceWeekRange(new Date()).start);
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState(datePart());
+  const [calendarBookings, setCalendarBookings] = useState<{ scheduled_date: string; booked: number | string }[]>([]);
   const [error, setError] = useState('');
+  const [calendarError, setCalendarError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const calendarRange = serviceWeekRange(calendarWeekStart);
+  const calendarRequest = useRef(0);
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -1072,7 +1351,35 @@ function SettingsPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHighl
       setLoading(false);
     }
   }, [api]);
-  useEffect(() => { void load(); }, [load]);
+  const loadCalendar = useCallback(async () => {
+    const request = ++calendarRequest.current;
+    setCalendarError('');
+    try {
+      const result = await api<{ bookings: { scheduled_date: string; booked: number | string }[] }>(
+        `/admin/service-calendar?from=${calendarRange.from}&to=${calendarRange.to}`
+      );
+      if (request !== calendarRequest.current) return;
+      setCalendarBookings(result.bookings);
+    } catch (caught) {
+      if (request === calendarRequest.current) {
+        setCalendarError(caught instanceof Error ? caught.message : 'Service calendar could not be loaded.');
+      }
+    }
+  }, [api, calendarRange.from, calendarRange.to]);
+  const loadCalendarRef = useRef(loadCalendar);
+  loadCalendarRef.current = loadCalendar;
+  useEffect(() => {
+    void load();
+    const socket = io(API || window.location.origin);
+    const refreshLiveSettings = () => {
+      void load();
+      void loadCalendarRef.current();
+    };
+    socket.on('queue:updated', refreshLiveSettings);
+    socket.on('settings:updated', refreshLiveSettings);
+    return () => { socket.disconnect(); };
+  }, [load]);
+  useEffect(() => { void loadCalendar(); }, [loadCalendar]);
 
   async function saveCapacity(weekday: number, maxStudents: number, isOpen: boolean) {
     setError('');
@@ -1086,7 +1393,13 @@ function SettingsPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHighl
       setCapacities((current) => current.map((item) => Number(item.weekday) === weekday
         ? { ...item, max_students: maxStudents, is_open: isOpen }
         : item));
+      setCapacityDrafts((current) => {
+        const next = { ...current };
+        delete next[weekday];
+        return next;
+      });
       setSuccess('Capacity rules updated.');
+      await loadCalendar();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Capacity update failed.');
     } finally {
@@ -1095,49 +1408,91 @@ function SettingsPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHighl
   }
 
   function changeCapacity(weekday: number, maxStudents: number) {
-    setCapacities((current) => current.map((item) => Number(item.weekday) === weekday
-      ? { ...item, max_students: maxStudents }
-      : item));
+    setCapacityDrafts((current) => ({ ...current, [weekday]: maxStudents }));
   }
+
+  const calendarDays = Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(calendarRange.start.getFullYear(), calendarRange.start.getMonth(), calendarRange.start.getDate() + index);
+    const key = datePart(day);
+    const rule = capacities.find((item) => Number(item.weekday) === day.getDay());
+    const booked = Number(calendarBookings.find((item) => item.scheduled_date.slice(0, 10) === key)?.booked ?? 0);
+    return { day, key, rule, booked };
+  });
+  const selectedDay = calendarDays.find((day) => day.key === selectedCalendarDate);
+  const selectedCapacity = selectedDay?.rule?.is_open ? Number(selectedDay.rule.max_students) : 0;
+  const selectedRemaining = Math.max(0, selectedCapacity - (selectedDay?.booked ?? 0));
+  const changeCalendarWeek = (offset: number) => {
+    const nextWeek = new Date(calendarWeekStart.getFullYear(), calendarWeekStart.getMonth(), calendarWeekStart.getDate() + offset * 7);
+    setCalendarWeekStart(nextWeek);
+    setSelectedCalendarDate(datePart(nextWeek));
+  };
+  const selectCalendarWeek = (value: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return;
+    const selectedDate = new Date(`${value}T12:00:00`);
+    if (Number.isNaN(selectedDate.getTime())) return;
+    const start = serviceWeekRange(selectedDate).start;
+    setCalendarWeekStart(start);
+    setSelectedCalendarDate(datePart(start));
+  };
 
   return (
     <Layout user={user} onSignOut={onSignOut} api={api} title="Settings" darkMode={darkMode} onToggleTheme={onToggleTheme} liveHighlights={liveHighlights} onToggleLiveHighlights={onToggleLiveHighlights}>
       <div className="welcome-row" id="overview">
-        <div><div className="eyebrow"><span className="eyebrow-dot" /> ADMINISTRATION</div><p className="welcome-sub">Configure weekly student capacity for the finance office.</p></div>
-        <span className="date-stamp"><Settings2 size={15} /> Service calendar</span>
+        <div><div className="eyebrow"><span className="eyebrow-dot" /> SET WEEKLY LIMITS</div></div>
       </div>
       {error && <div className="inline-error" role="alert">{error}</div>}
+      {calendarError && <div className="inline-error" role="alert">{calendarError}</div>}
       {success && <div className="inline-success" role="status"><CheckCircle2 size={15} /> {success}</div>}
       {loading && capacities.length === 0
         ? <div className="empty-state"><span>Loading settings…</span></div>
         : <CapacitySettingsPanel
           capacities={capacities}
+          capacityDrafts={capacityDrafts}
           disabled={loading || saving}
           onChange={changeCapacity}
           onSave={(weekday, capacity, isOpen) => void saveCapacity(weekday, capacity, isOpen)}
+          calendarWeekStart={calendarWeekStart}
+          calendarDays={calendarDays}
+          selectedDay={selectedDay}
+          selectedRemaining={selectedRemaining}
+          onChangeWeek={changeCalendarWeek}
+          onSelectWeek={selectCalendarWeek}
+          onSelectDate={(date) => {
+            setSelectedCalendarDate(date);
+          }}
         />}
     </Layout>
   );
 }
 
-function CapacitySettingsPanel({ capacities, disabled, onChange, onSave }: {
+function CapacitySettingsPanel({ capacities, capacityDrafts, disabled, onChange, onSave, calendarWeekStart, calendarDays, selectedDay, selectedRemaining, onChangeWeek, onSelectWeek, onSelectDate }: {
   capacities: Dashboard['capacities'];
+  capacityDrafts: Record<number, number>;
   disabled: boolean;
   onChange: (weekday: number, maxStudents: number) => void;
   onSave: (weekday: number, maxStudents: number, isOpen: boolean) => void;
+  calendarWeekStart: Date;
+  calendarDays: { day: Date; key: string; rule?: Dashboard['capacities'][number]; booked: number }[];
+  selectedDay?: { day: Date; key: string; rule?: Dashboard['capacities'][number]; booked: number };
+  selectedRemaining: number;
+  onChangeWeek: (offset: number) => void;
+  onSelectWeek: (value: string) => void;
+  onSelectDate: (date: string) => void;
 }) {
   const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   return (
     <section className="section-block" id="settings">
       <div className="section-heading">
-        <div><div className="section-kicker">SERVICE CALENDAR</div><h2>Weekly capacity</h2></div>
-        <span className="date-stamp"><Settings2 size={15} /> Live settings</span>
+        <div><h2>Weekly capacity</h2></div>
       </div>
       <div className="card capacity-card">
-        <div className="capacity-head"><span>DAY</span><span>BOOKED / LIMIT</span><span>CAPACITY</span></div>
+        <div className="capacity-head">
+          <span>DAY</span><span>BOOKED / LIMIT</span>
+          <span className="capacity-heading"><span>CAPACITY</span></span>
+        </div>
         {names.map((name, index) => {
           const rule = capacities.find((item) => Number(item.weekday) === index);
-          const capacity = rule?.max_students ?? 0;
+          const capacity = capacityDrafts[index] ?? rule?.max_students ?? 0;
           const booked = Number(rule?.booked ?? 0);
           const percentage = capacity ? Math.min(100, (booked / capacity) * 100) : 0;
           return (
@@ -1145,14 +1500,47 @@ function CapacitySettingsPanel({ capacities, disabled, onChange, onSave }: {
               <span className="capacity-day"><span className={`day-dot ${rule?.is_open ? '' : 'day-closed'}`} />{name}</span>
               <div className="capacity-progress"><span>{booked} <small>/ {capacity}</small></span><div className="progress-track"><i style={{ width: `${percentage}%` }} /></div></div>
               <div className="capacity-edit">
-                <input aria-label={`${name} maximum students`} type="number" min="0" value={capacity} disabled={disabled} onChange={(event) => onChange(index, Number(event.target.value))} />
                 <button className={`toggle ${rule?.is_open ? 'toggle-on' : ''}`} type="button" disabled={disabled} title={`${rule?.is_open ? 'Close' : 'Open'} ${name}`} onClick={() => onSave(index, capacity, !rule?.is_open)}><i /></button>
+                <span className={`capacity-open-status ${rule?.is_open ? 'is-open' : 'is-closed'}`}>{rule?.is_open ? 'Open' : 'Closed'}</span>
+                <input aria-label={`${name} maximum students`} type="number" min="0" value={capacity} disabled={disabled} onChange={(event) => onChange(index, Number(event.target.value))} />
                 <button className="text-button capacity-save" type="button" disabled={disabled} onClick={() => onSave(index, capacity, Boolean(rule?.is_open))}>Save</button>
               </div>
             </div>
           );
         })}
       </div>
+      <section className="service-calendar card" aria-label="Service calendar">
+        <div className="week-picker-row">
+          <label className="date-stamp week-picker">
+            <CalendarDays size={15} />
+            <span>Week of Sunday</span>
+            <input type="date" value={datePart(calendarWeekStart)} aria-label="Select service capacity week starting Sunday" onChange={(event) => onSelectWeek(event.target.value)} />
+          </label>
+        </div>
+        <header className="service-calendar-header">
+          <div><h3>{calendarWeekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – {new Date(calendarWeekStart.getFullYear(), calendarWeekStart.getMonth(), calendarWeekStart.getDate() + 6).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</h3><span>Service availability for the selected week.</span></div>
+          <div className="service-calendar-nav">
+            <button type="button" className="icon-button" aria-label="Previous week" onClick={() => onChangeWeek(-1)}><ChevronLeft size={17} /></button>
+            <button type="button" className="icon-button" aria-label="Next week" onClick={() => onChangeWeek(1)}><ChevronRight size={17} /></button>
+          </div>
+        </header>
+        <div className="service-calendar-grid service-week-grid" role="grid" aria-label={`Week of ${calendarWeekStart.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}`}>
+          {calendarDays.map(({ day, key, rule, booked }) => {
+            const isOpen = Boolean(rule?.is_open);
+            const capacity = Number(rule?.max_students ?? 0);
+            const isFull = isOpen && booked >= capacity;
+            return <button key={key} type="button" role="gridcell" aria-selected={key === selectedDay?.key} aria-label={`${day.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}, ${!isOpen ? 'closed' : isFull ? 'full' : `${Math.max(0, capacity - booked)} spaces available`}, ${booked} booked`} className={`service-calendar-day ${!isOpen ? 'is-closed' : isFull ? 'is-full' : 'is-open'} ${key === selectedDay?.key ? 'is-selected' : ''}`} onClick={() => onSelectDate(key)}>
+              <span>{day.toLocaleDateString('en-US', { weekday: 'short' })} {day.getDate()}</span>
+              <small>{!isOpen ? 'Closed' : `${booked}/${capacity}`}</small>
+            </button>;
+          })}
+        </div>
+        {selectedDay && <div className="service-calendar-summary">
+          <div><span className="section-kicker">SELECTED DATE</span><strong>{selectedDay.day.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</strong></div>
+          <span className={`service-day-status ${!selectedDay.rule?.is_open ? 'is-closed' : selectedRemaining === 0 ? 'is-full' : 'is-open'}`}>{!selectedDay.rule?.is_open ? 'Closed' : selectedRemaining === 0 ? 'Full' : 'Open'}</span>
+          <span className="service-day-capacity">{selectedDay.booked} booked · {selectedRemaining} spaces left</span>
+        </div>}
+      </section>
     </section>
   );
 }
@@ -1168,8 +1556,11 @@ function StudentListPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHi
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [statusUpdatingId, setStatusUpdatingId] = useState<number | null>(null);
   const [editingStudent, setEditingStudent] = useState<StudentAccount | null>(null);
-  const [studentToDelete, setStudentToDelete] = useState<StudentAccount | null>(null);
+  const [selectedStudentIds, setSelectedStudentIds] = useState<number[]>([]);
+  const [studentsToDelete, setStudentsToDelete] = useState<StudentAccount[] | null>(null);
+  const [studentsToUpdateStatus, setStudentsToUpdateStatus] = useState<{ students: StudentAccount[]; isActive: boolean } | null>(null);
   const [editForm, setEditForm] = useState({ fullName: '', schoolId: '', email: '' });
   const load = useCallback(async () => {
     setLoading(true);
@@ -1177,6 +1568,7 @@ function StudentListPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHi
     try {
       const result = await api<{ students: StudentAccount[] }>('/admin/students');
       setStudents(result.students);
+      setSelectedStudentIds((current) => current.filter((id) => result.students.some((student) => student.id === id)));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Student list could not be loaded.');
     } finally {
@@ -1186,16 +1578,17 @@ function StudentListPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHi
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
-    if (!editingStudent && !studentToDelete) return;
+    if (!editingStudent && !studentsToDelete && !studentsToUpdateStatus) return;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !saving) {
         setEditingStudent(null);
-        setStudentToDelete(null);
+        setStudentsToDelete(null);
+        setStudentsToUpdateStatus(null);
       }
     };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [editingStudent, studentToDelete, saving]);
+  }, [editingStudent, studentsToDelete, studentsToUpdateStatus, saving]);
 
   function editStudent(student: StudentAccount) {
     setError('');
@@ -1224,22 +1617,97 @@ function StudentListPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHi
     }
   }
 
-  async function deleteStudent() {
-    if (!studentToDelete) return;
+  async function toggleStudentStatus(student: StudentAccount) {
+    const isActive = !student.is_active;
+    setError('');
+    setSuccess('');
+    setStatusUpdatingId(student.id);
+    try {
+      await api(`/admin/students/${student.id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive })
+      });
+      setStudents((current) => current.map((item) => item.id === student.id
+        ? { ...item, is_active: isActive }
+        : item));
+      setSuccess(`Student account ${isActive ? 'activated' : 'deactivated'}.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Student status could not be updated.');
+    } finally {
+      setStatusUpdatingId(null);
+    }
+  }
+
+  async function deleteSelectedStudents() {
+    if (!studentsToDelete?.length) return;
     setError('');
     setSuccess('');
     setSaving(true);
     try {
-      await api(`/admin/students/${studentToDelete.id}`, { method: 'DELETE' });
-      setStudentToDelete(null);
-      await load();
-      setSuccess('Student account deleted.');
+      await api('/admin/students', {
+        method: 'DELETE',
+        body: JSON.stringify({ ids: studentsToDelete.map((student) => student.id) })
+      });
+      const deletedIds = new Set(studentsToDelete.map((student) => student.id));
+      setStudents((current) => current.filter((student) => !deletedIds.has(student.id)));
+      setSelectedStudentIds((current) => current.filter((id) => !deletedIds.has(id)));
+      setStudentsToDelete(null);
+      setSuccess(`${deletedIds.size} student ${deletedIds.size === 1 ? 'account' : 'accounts'} deleted.`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Student account could not be deleted.');
+      setError(caught instanceof Error ? caught.message : 'Selected student accounts could not be deleted.');
     } finally {
       setSaving(false);
     }
   }
+
+  async function updateSelectedStudentStatus() {
+    if (!studentsToUpdateStatus?.students.length) return;
+    setError('');
+    setSuccess('');
+    setSaving(true);
+    try {
+      const { students: selected, isActive } = studentsToUpdateStatus;
+      const ids = selected.map((student) => student.id);
+      await api('/admin/students/status', {
+        method: 'PATCH',
+        body: JSON.stringify({ ids, isActive })
+      });
+      const updatedIds = new Set(ids);
+      setStudents((current) => current.map((student) => updatedIds.has(student.id)
+        ? { ...student, is_active: isActive }
+        : student));
+      setSelectedStudentIds((current) => current.filter((id) => !updatedIds.has(id)));
+      setStudentsToUpdateStatus(null);
+      setSuccess(`${ids.length} student ${ids.length === 1 ? 'account' : 'accounts'} ${isActive ? 'activated' : 'deactivated'}.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Selected student account statuses could not be updated.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const toggleStudentSelection = (studentId: number) => {
+    setSelectedStudentIds((current) => current.includes(studentId)
+      ? current.filter((id) => id !== studentId)
+      : [...current, studentId]);
+  };
+  const toggleVisibleStudentSelection = () => {
+    setSelectedStudentIds((current) => selectedVisibleCount === visibleStudentIds.length
+      ? current.filter((id) => !visibleStudentIds.includes(id))
+      : [...new Set([...current, ...visibleStudentIds])]);
+  };
+  const confirmSelectedStudentsDeletion = () => {
+    const selected = students.filter((student) => selectedStudentIds.includes(student.id));
+    if (!selected.length) return;
+    setError('');
+    setStudentsToDelete(selected);
+  };
+  const confirmSelectedStudentsStatus = (isActive: boolean) => {
+    const selected = students.filter((student) => selectedStudentIds.includes(student.id) && student.is_active !== isActive);
+    if (!selected.length) return;
+    setError('');
+    setStudentsToUpdateStatus({ students: selected, isActive });
+  };
 
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
   const visibleStudents = students
@@ -1253,16 +1721,17 @@ function StudentListPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHi
         - Date.parse(b.created_at.replace(' ', 'T') + (b.created_at.includes('Z') ? '' : 'Z')));
       return dateOrder || direction * (a.id - b.id);
     });
+  const visibleStudentIds = visibleStudents.map((student) => student.id);
+  const selectedVisibleCount = visibleStudentIds.filter((id) => selectedStudentIds.includes(id)).length;
 
   return (
     <Layout user={user} onSignOut={onSignOut} api={api} title="Student registrations" darkMode={darkMode} onToggleTheme={onToggleTheme} liveHighlights={liveHighlights} onToggleLiveHighlights={onToggleLiveHighlights}>
       <div className="welcome-row" id="overview">
-        <div><div className="eyebrow"><span className="eyebrow-dot" /> STUDENT RECORDS</div><p className="welcome-sub">Review the latest student accounts registered with Campus Queue.</p></div>
-        <span className="date-stamp"><Users size={15} /> {students.length} students</span>
+        <div><div className="eyebrow"><span className="eyebrow-dot" /> STUDENT RECORDS</div></div>
       </div>
       <section className="section-block" id="student-list">
         <div className="section-heading">
-          <div><div className="section-kicker">STUDENT DIRECTORY</div><h2>Student registrations <span className="count-pill">{visibleStudents.length}</span></h2></div>
+          <div><h2>Student registrations <span className="count-pill">{visibleStudents.length}</span></h2></div>
           <button className={`text-button history-refresh-button ${loading ? 'is-refreshing' : ''}`} type="button" onClick={() => void load()} disabled={loading} aria-busy={loading}>
             <RefreshCw size={14} /> {loading ? 'Loading…' : 'Refresh'}
           </button>
@@ -1280,6 +1749,19 @@ function StudentListPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHi
             </select>
           </label>
         </div>
+        {selectedStudentIds.length > 0 && <div className="student-selection-toolbar">
+          <span>{selectedStudentIds.length} selected</span>
+          <button className="student-bulk-activate" type="button" disabled={saving || !students.some((student) => selectedStudentIds.includes(student.id) && !student.is_active)} onClick={() => confirmSelectedStudentsStatus(true)}>
+            <Check size={14} /> Activate selected
+          </button>
+          <button className="student-bulk-deactivate" type="button" disabled={saving || !students.some((student) => selectedStudentIds.includes(student.id) && student.is_active)} onClick={() => confirmSelectedStudentsStatus(false)}>
+            <Users size={14} /> Deactivate selected
+          </button>
+          <button className="student-bulk-delete" type="button" disabled={saving} onClick={confirmSelectedStudentsDeletion}>
+            <Trash2 size={14} /> Delete selected
+          </button>
+          <button className="student-clear-selection" type="button" disabled={saving} onClick={() => setSelectedStudentIds([])}>Clear selection</button>
+        </div>}
         <div className="card table-card">
           {loading && students.length === 0
             ? <div className="empty-state"><span>Loading student records…</span></div>
@@ -1288,15 +1770,30 @@ function StudentListPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHi
               : visibleStudents.length === 0 && !error
                 ? <div className="empty-state"><div className="empty-icon"><Search size={22} /></div><strong>No matching students</strong><span>Try a different name, school ID, or email.</span></div>
                 : visibleStudents.length > 0 && <div className="table-wrap"><table>
-                <thead><tr><th>STUDENT</th><th>SCHOOL ID</th><th>EMAIL</th><th>REGISTERED</th><th>STATUS</th><th>ACTION</th></tr></thead>
+                <thead><tr><th>STUDENT</th><th>SCHOOL ID</th><th>EMAIL</th><th>REGISTERED</th><th>STATUS</th><th><div className="student-action-heading"><span>SELECT / EDIT</span><input type="checkbox" aria-label="Select all visible students" checked={visibleStudentIds.length > 0 && selectedVisibleCount === visibleStudentIds.length} ref={(element) => { if (element) element.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleStudentIds.length; }} onChange={toggleVisibleStudentSelection} /></div></th></tr></thead>
                 <tbody>{visibleStudents.map((student) => (
                   <tr key={student.id}>
                     <td><div className="student-cell"><div className="avatar avatar-table">{initials(student.full_name)}</div><span><strong>{student.full_name}</strong></span></div></td>
                     <td>{student.school_id}</td>
                     <td>{student.email}</td>
                     <td>{dateTimeFull(student.created_at)}</td>
-                    <td><Status value={student.is_active ? 'active' : 'inactive'} /></td>
-                    <td><ActionMenu label={`${student.full_name} student account`} onEdit={() => editStudent(student)} onDelete={() => { setError(''); setStudentToDelete(student); }} /></td>
+                    <td><div className="student-status-controls">
+                      <Status value={student.is_active ? 'active' : 'inactive'} />
+                      <button
+                        className={`toggle ${student.is_active ? 'toggle-on' : ''}`}
+                        type="button"
+                        role="switch"
+                        aria-checked={student.is_active}
+                        aria-label={`${student.is_active ? 'Deactivate' : 'Activate'} ${student.full_name}`}
+                        title={`${student.is_active ? 'Deactivate' : 'Activate'} ${student.full_name}`}
+                        disabled={saving || statusUpdatingId !== null}
+                        onClick={() => void toggleStudentStatus(student)}
+                      ><i /></button>
+                    </div></td>
+                    <td><div className="student-row-actions">
+                      <input type="checkbox" aria-label={`Select ${student.full_name}`} checked={selectedStudentIds.includes(student.id)} onChange={() => toggleStudentSelection(student.id)} />
+                      <button className="tiny-button" type="button" aria-label={`Edit ${student.full_name}`} title="Edit student" onClick={() => editStudent(student)}><Pencil size={13} /></button>
+                    </div></td>
                   </tr>
                 ))}</tbody>
               </table></div>}
@@ -1324,18 +1821,36 @@ function StudentListPage({ user, onSignOut, api, darkMode, onToggleTheme, liveHi
           </section>
         </div>
       )}
-      {studentToDelete && (
+      {studentsToDelete && (
         <div className="signout-backdrop" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget && !saving) setStudentToDelete(null);
+          if (event.target === event.currentTarget && !saving) setStudentsToDelete(null);
         }}>
           <section className="signout-dialog" role="dialog" aria-modal="true" aria-labelledby="student-delete-title" aria-describedby="student-delete-description">
             <div className="signout-icon"><Trash2 size={19} /></div>
-            <h2 id="student-delete-title">Delete student?</h2>
-            <p id="student-delete-description">Permanently delete the account for {studentToDelete.full_name}? Students with queue history cannot be deleted.</p>
+            <h2 id="student-delete-title">Delete {studentsToDelete.length} student {studentsToDelete.length === 1 ? 'account' : 'accounts'}?</h2>
+            <p id="student-delete-description">Permanently delete {studentsToDelete.length === 1 ? studentsToDelete[0].full_name : 'the selected student accounts'}? Accounts with queue history cannot be deleted, and the selection will be handled as one operation.</p>
             {error && <div className="inline-error" role="alert">{error}</div>}
             <div className="signout-actions">
-              <button className="signout-cancel" type="button" disabled={saving} onClick={() => setStudentToDelete(null)}>Cancel</button>
-              <button className="signout-confirm" type="button" disabled={saving} onClick={() => void deleteStudent()}>{saving ? 'Deleting…' : 'Delete student'}</button>
+              <button className="signout-cancel" type="button" disabled={saving} onClick={() => setStudentsToDelete(null)}>Cancel</button>
+              <button className="signout-confirm" type="button" disabled={saving} onClick={() => void deleteSelectedStudents()}>{saving ? 'Deleting…' : `Delete ${studentsToDelete.length} ${studentsToDelete.length === 1 ? 'account' : 'accounts'}`}</button>
+            </div>
+          </section>
+        </div>
+      )}
+      {studentsToUpdateStatus && (
+        <div className="signout-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !saving) setStudentsToUpdateStatus(null);
+        }}>
+          <section className="signout-dialog" role="dialog" aria-modal="true" aria-labelledby="student-status-title" aria-describedby="student-status-description">
+            <div className="signout-icon">{studentsToUpdateStatus.isActive ? <Check size={19} /> : <Users size={19} />}</div>
+            <h2 id="student-status-title">{studentsToUpdateStatus.isActive ? 'Activate' : 'Deactivate'} {studentsToUpdateStatus.students.length} student {studentsToUpdateStatus.students.length === 1 ? 'account' : 'accounts'}?</h2>
+            <p id="student-status-description">{studentsToUpdateStatus.isActive
+              ? 'These students will be able to sign in again. Their accounts and queue history will be kept.'
+              : 'These students will no longer be able to sign in. Their accounts and queue history will be kept.'}</p>
+            {error && <div className="inline-error" role="alert">{error}</div>}
+            <div className="signout-actions">
+              <button className="signout-cancel" type="button" disabled={saving} onClick={() => setStudentsToUpdateStatus(null)}>Cancel</button>
+              <button className="signout-confirm" type="button" disabled={saving} onClick={() => void updateSelectedStudentStatus()}>{saving ? 'Updating…' : `${studentsToUpdateStatus.isActive ? 'Activate' : 'Deactivate'} ${studentsToUpdateStatus.students.length} ${studentsToUpdateStatus.students.length === 1 ? 'account' : 'accounts'}`}</button>
             </div>
           </section>
         </div>
@@ -1502,7 +2017,7 @@ function AdminApp({ user, onSignOut, api, notice, clearNotice, darkMode, onToggl
   return (
     <Layout user={user} onSignOut={onSignOut} api={api} title="Admin overview" darkMode={darkMode} onToggleTheme={onToggleTheme} liveHighlights={liveHighlights} onToggleLiveHighlights={onToggleLiveHighlights}>
       <Notice message={notice} clear={clearNotice} />
-      <div className="welcome-row" id="overview"><div><div className="eyebrow"><span className="eyebrow-dot" /> ADMINISTRATION</div><p className="welcome-sub">Your finance office, at a glance.</p></div><span className="date-stamp"><CalendarDays size={15} /> {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></div>
+      <div className="welcome-row" id="overview"><div><div className="eyebrow"><span className="eyebrow-dot" /> ADMINISTRATION</div></div><span className="date-stamp"><CalendarDays size={15} /> {new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></div>
       {error && <div className="inline-error">{error}</div>}{success && <div className="inline-success"><CheckCircle2 size={15} /> {success}</div>}
       <div className="stats-grid">
         <StatCard label="TOTAL TICKETS TODAY" value={data?.analytics.total ?? '—'} detail="Across all services" icon={<Ticket size={17} />} />
@@ -1603,10 +2118,12 @@ function AdminQueueSection({ api }: { api: ReturnType<typeof useApi> }) {
     }
   }
 
+  const queueRows = rows.filter((row) => row.status !== 'completed');
+  const waitingRows = queueRows.filter((row) => row.status === 'waiting');
   return (
     <section className="section-block" id="queue">
       <div className="section-heading">
-        <div><div className="section-kicker">LIVE QUEUE</div><h2>Students in line <span className="count-pill">{rows.length}</span></h2></div>
+        <div><div className="section-kicker">LIVE QUEUE</div><h2>Students in line <span className="count-pill">{queueRows.length}</span></h2></div>
         <label className="date-input"><CalendarDays size={15} /><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
       </div>
       {error && <div className="inline-error">{error}</div>}
@@ -1617,12 +2134,12 @@ function AdminQueueSection({ api }: { api: ReturnType<typeof useApi> }) {
             <option value="">Select counter</option>
             {counters.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
-          <button className="button button-primary" disabled={!counter || !rows.some((row) => row.status === 'waiting')} onClick={() => action('next')}>
+          <button className="button button-primary" disabled={!counter || waitingRows.length === 0} onClick={() => action('next')}>
             <ArrowRight size={16} /> Call next student
           </button>
         </div>
       </div>
-      <div className="card table-card"><TicketTable rows={rows.slice(0, 10)} staff showActions onAction={(type, row) => action(type, row)} /></div>
+      <div className="card table-card"><TicketTable rows={queueRows.slice(0, 10)} staff showActions emptyMessage="No active tickets" onAction={(type, row) => action(type, row)} /></div>
     </section>
   );
 }
