@@ -9,6 +9,25 @@ function dateString(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+async function findNextAvailableDate(connection: PoolConnection): Promise<Date | undefined> {
+  for (let offset = 0; offset < 90; offset += 1) {
+    const candidate = new Date();
+    candidate.setHours(12, 0, 0, 0);
+    candidate.setDate(candidate.getDate() + offset);
+    const [rules] = await connection.execute<RowDataPacket[]>(
+      'SELECT max_students FROM daily_capacity_rules WHERE weekday = ? AND is_open = 1 FOR UPDATE',
+      [candidate.getDay()]
+    );
+    if (!rules.length) continue;
+    const [counts] = await connection.execute<RowDataPacket[]>(
+      `SELECT COUNT(*) AS total FROM queues
+       WHERE scheduled_date = ? AND status != 'cancelled'`,
+      [dateString(candidate)]
+    );
+    if (Number(counts[0].total) < Number(rules[0].max_students)) return candidate;
+  }
+}
+
 export async function appendHistory(
   connection: PoolConnection,
   queueId: number,
@@ -74,26 +93,7 @@ export async function createTicket(
     if (!studentRows.length) throw new Error('Student account not found.');
     email = studentRows[0].email;
 
-    let selectedDate: Date | undefined;
-    for (let offset = 0; offset < 90; offset += 1) {
-      const candidate = new Date();
-      candidate.setHours(12, 0, 0, 0);
-      candidate.setDate(candidate.getDate() + offset);
-      const [rules] = await connection.execute<RowDataPacket[]>(
-        'SELECT max_students FROM daily_capacity_rules WHERE weekday = ? AND is_open = 1 FOR UPDATE',
-        [candidate.getDay()]
-      );
-      if (!rules.length) continue;
-      const [counts] = await connection.execute<RowDataPacket[]>(
-        `SELECT COUNT(*) AS total FROM queues
-         WHERE scheduled_date = ? AND status != 'cancelled'`,
-        [dateString(candidate)]
-      );
-      if (Number(counts[0].total) < Number(rules[0].max_students)) {
-        selectedDate = candidate;
-        break;
-      }
-    }
+    const selectedDate = await findNextAvailableDate(connection);
     if (!selectedDate) throw new Error('No service dates with available capacity were found.');
 
     scheduledDate = dateString(selectedDate);
@@ -120,6 +120,90 @@ export async function createTicket(
     message: `Your ticket is confirmed for ${scheduledDate}.`
   });
   return { id: ticketId, ticketNumber, scheduledDate, status: 'waiting' };
+}
+
+export async function getStudentQueuePreview(studentId: number) {
+  const connection = await pool.getConnection();
+  try {
+    const [tickets] = await connection.execute<(RowDataPacket & {
+      id: number;
+      ticket_number: string;
+      scheduled_date: string;
+      status: string;
+      created_at: Date;
+      transaction_name: string;
+      counter_name: string | null;
+    })[]>(
+      `SELECT q.id, q.ticket_number, DATE_FORMAT(q.scheduled_date, '%Y-%m-%d') AS scheduled_date,
+              q.status, q.created_at, t.name AS transaction_name, c.name AS counter_name
+       FROM queues q
+       JOIN transaction_types t ON t.id = q.transaction_type_id
+       LEFT JOIN counters c ON c.id = q.counter_id
+       WHERE q.student_id = ? AND q.scheduled_date >= CURRENT_DATE()
+         AND q.status IN ('waiting', 'serving')
+       ORDER BY q.scheduled_date ASC, FIELD(q.status, 'serving', 'waiting'), q.created_at ASC, q.id ASC
+       LIMIT 1`,
+      [studentId]
+    );
+
+    if (tickets.length) {
+      const ticket = tickets[0];
+      const [ahead] = await connection.execute<RowDataPacket[]>(
+        `SELECT COUNT(*) AS total
+         FROM queues
+         WHERE scheduled_date = ? AND status IN ('waiting', 'serving')
+           AND (status = 'serving' OR (status = 'waiting' AND (created_at < ? OR (created_at = ? AND id < ?))))`,
+        [ticket.scheduled_date, ticket.created_at, ticket.created_at, ticket.id]
+      );
+      const [queue] = await connection.execute<RowDataPacket[]>(
+        `SELECT COUNT(*) AS total FROM queues
+         WHERE scheduled_date = ? AND status IN ('waiting', 'serving')`,
+        [ticket.scheduled_date]
+      );
+      return {
+        ticketNumber: ticket.ticket_number,
+        scheduledDate: ticket.scheduled_date,
+        status: ticket.status,
+        transactionName: ticket.transaction_name,
+        counterName: ticket.counter_name,
+        isIssued: true,
+        position: ticket.status === 'serving' ? null : Number(ahead[0].total) + 1,
+        total: Number(queue[0].total)
+      };
+    }
+
+    const nextDate = await findNextAvailableDate(connection);
+    if (!nextDate) {
+      return {
+        ticketNumber: null,
+        scheduledDate: null,
+        status: null,
+        transactionName: null,
+        counterName: null,
+        isIssued: false,
+        position: null,
+        total: null
+      };
+    }
+    const [queue] = await connection.execute<RowDataPacket[]>(
+      `SELECT COUNT(*) AS total FROM queues
+       WHERE scheduled_date = ? AND status IN ('waiting', 'serving')`,
+      [dateString(nextDate)]
+    );
+    const position = Number(queue[0].total) + 1;
+    return {
+      ticketNumber: await nextTicketNumber(connection, nextDate.getDay()),
+      scheduledDate: dateString(nextDate),
+      status: null,
+      transactionName: null,
+      counterName: null,
+      isIssued: false,
+      position,
+      total: position
+    };
+  } finally {
+    connection.release();
+  }
 }
 
 export async function changeQueueStatus(

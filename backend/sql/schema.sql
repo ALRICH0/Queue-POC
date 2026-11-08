@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS transaction_types (
   is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
 
+CREATE TABLE IF NOT EXISTS app_settings (
+  setting_key VARCHAR(64) NOT NULL PRIMARY KEY,
+  setting_value VARCHAR(255) NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS daily_capacity_rules (
   weekday TINYINT UNSIGNED NOT NULL PRIMARY KEY,
   max_students INT UNSIGNED NOT NULL,

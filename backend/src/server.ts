@@ -9,7 +9,7 @@ import { allowRoles, authenticate, findLogin, hashPassword, issueToken } from '.
 import { config } from './config.js';
 import { pool } from './db.js';
 import { notifyStudent } from './email.js';
-import { appendHistory, changeQueueStatus, createTicket, getDisplayQueue } from './queue.js';
+import { appendHistory, changeQueueStatus, createTicket, getDisplayQueue, getStudentQueuePreview } from './queue.js';
 import { nextTicketNumber } from './ticket-number.js';
 import type { AuthRequest } from './types.js';
 
@@ -36,6 +36,23 @@ function asyncRoute(
 
 function validationError(error: unknown): string {
   return error instanceof Error ? error.message : 'Request could not be completed.';
+}
+
+async function getTodayAnalytics() {
+  const [rows] = await pool.execute<(RowDataPacket & {
+    total: number;
+    completed: number;
+    waiting: number;
+    average_wait_minutes: number | null;
+  })[]>(
+    `SELECT COUNT(*) AS total,
+            SUM(status = 'completed') AS completed,
+            SUM(status = 'waiting') AS waiting,
+            ROUND(AVG(CASE WHEN served_at IS NOT NULL
+              THEN TIMESTAMPDIFF(MINUTE, created_at, served_at) END), 1) AS average_wait_minutes
+     FROM queues WHERE scheduled_date = CURRENT_DATE()`
+  );
+  return rows[0];
 }
 
 app.get('/api/health', asyncRoute(async (_req, res) => {
@@ -110,7 +127,20 @@ app.get('/api/display', asyncRoute(async (_req, res) => {
   res.json(await getDisplayQueue());
 }));
 
+app.get('/api/live-highlights', asyncRoute(async (_req, res) => {
+  const [rows] = await pool.execute<RowDataPacket[]>(
+    'SELECT setting_value FROM app_settings WHERE setting_key = ?',
+    ['live_highlights_enabled']
+  );
+  res.json({ enabled: rows[0]?.setting_value === '1' });
+}));
+
 app.use('/api', authenticate);
+
+app.get('/api/queue/average-wait', asyncRoute(async (_req, res) => {
+  const analytics = await getTodayAnalytics();
+  res.json({ average_wait_minutes: analytics.average_wait_minutes });
+}));
 
 app.get('/api/me', asyncRoute(async (req, res) => {
   const [rows] = req.user!.role === 'student'
@@ -190,7 +220,25 @@ app.get('/api/student/tickets', allowRoles('student'), asyncRoute(async (req, re
   res.json({ tickets: rows });
 }));
 
+app.get('/api/student/queue-preview', allowRoles('student'), asyncRoute(async (req, res) => {
+  res.json(await getStudentQueuePreview(req.user!.id));
+}));
+
 const staffRoles = allowRoles('cashier', 'admin');
+
+app.put('/api/live-highlights', staffRoles, asyncRoute(async (req, res) => {
+  const input = z.object({ enabled: z.boolean() }).safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ error: 'Choose whether live highlights are on or off.' });
+    return;
+  }
+  await pool.execute(
+    'UPDATE app_settings SET setting_value = ? WHERE setting_key = ?',
+    [input.data.enabled ? '1' : '0', 'live_highlights_enabled']
+  );
+  io.emit('live-highlights:updated', { enabled: input.data.enabled });
+  res.json({ enabled: input.data.enabled });
+}));
 
 app.get('/api/operator/queue', staffRoles, asyncRoute(async (req, res) => {
   const input = z.string().date().safeParse(req.query.date ?? new Date().toISOString().slice(0, 10));
@@ -332,14 +380,7 @@ app.get('/api/operator/history', staffRoles, asyncRoute(async (req, res) => {
 }));
 
 app.get('/api/admin/overview', allowRoles('admin'), asyncRoute(async (_req, res) => {
-  const [analytics] = await pool.execute<RowDataPacket[]>(
-    `SELECT COUNT(*) AS total,
-            SUM(status = 'completed') AS completed,
-            SUM(status = 'waiting') AS waiting,
-            ROUND(AVG(CASE WHEN served_at IS NOT NULL
-              THEN TIMESTAMPDIFF(MINUTE, created_at, served_at) END), 1) AS average_wait_minutes
-     FROM queues WHERE scheduled_date = CURRENT_DATE()`
-  );
+  const analytics = await getTodayAnalytics();
   const [capacities] = await pool.execute<RowDataPacket[]>(
     `SELECT r.weekday, r.max_students, r.is_open,
             COALESCE(q.total, 0) AS booked
@@ -360,7 +401,7 @@ app.get('/api/admin/overview', allowRoles('admin'), asyncRoute(async (_req, res)
   const [staff] = await pool.execute<RowDataPacket[]>(
     'SELECT id, username, display_name, email, role, is_active FROM staff ORDER BY display_name'
   );
-  res.json({ analytics: analytics[0], capacities, counters, transactionTypes: types, staff });
+  res.json({ analytics, capacities, counters, transactionTypes: types, staff });
 }));
 
 app.put('/api/admin/capacity/:weekday', allowRoles('admin'), asyncRoute(async (req, res) => {
@@ -500,6 +541,79 @@ app.delete('/api/admin/staff/:id', allowRoles('admin'), asyncRoute(async (req, r
     throw error;
   } finally {
     connection.release();
+  }
+}));
+
+app.get('/api/admin/students', allowRoles('admin'), asyncRoute(async (_req, res) => {
+  const [students] = await pool.execute<RowDataPacket[]>(
+    `SELECT id, school_id, full_name, email, is_active, created_at
+     FROM students
+     ORDER BY created_at DESC, id DESC`
+  );
+  res.json({ students });
+}));
+
+app.put('/api/admin/students/:id', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  const input = z.object({
+    schoolId: z.string().trim().min(1).max(40),
+    fullName: z.string().trim().min(2).max(160),
+    email: z.string().trim().email().max(254)
+  }).safeParse(req.body);
+  if (!id.success || !input.success) {
+    res.status(400).json({ error: 'Enter a valid student name, school ID, and email.' });
+    return;
+  }
+  try {
+    const [result] = await pool.execute<ResultSetHeader>(
+      'UPDATE students SET school_id = ?, full_name = ?, email = ? WHERE id = ?',
+      [input.data.schoolId, input.data.fullName, input.data.email, id.data]
+    );
+    if (!result.affectedRows) {
+      res.status(404).json({ error: 'Student account not found.' });
+      return;
+    }
+    res.json({ id: id.data });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ER_DUP_ENTRY') {
+      res.status(409).json({ error: 'That school ID is already registered.' });
+      return;
+    }
+    throw error;
+  }
+}));
+
+app.delete('/api/admin/students/:id', allowRoles('admin'), asyncRoute(async (req, res) => {
+  const id = z.coerce.number().int().positive().safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Provide a valid student account.' });
+    return;
+  }
+  const [students] = await pool.execute<RowDataPacket[]>(
+    'SELECT id FROM students WHERE id = ?',
+    [id.data]
+  );
+  if (!students.length) {
+    res.status(404).json({ error: 'Student account not found.' });
+    return;
+  }
+  const [queues] = await pool.execute<RowDataPacket[]>(
+    'SELECT COUNT(*) AS total FROM queues WHERE student_id = ?',
+    [id.data]
+  );
+  if (Number(queues[0].total) > 0) {
+    res.status(409).json({ error: 'This student has queue records and cannot be deleted without removing ticket history.' });
+    return;
+  }
+  try {
+    await pool.execute('DELETE FROM students WHERE id = ?', [id.data]);
+    res.json({ id: id.data });
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ER_ROW_IS_REFERENCED_2') {
+      res.status(409).json({ error: 'This student has queue records and cannot be deleted without removing ticket history.' });
+      return;
+    }
+    throw error;
   }
 }));
 
@@ -754,6 +868,24 @@ app.use((error: unknown, _req: express.Request, res: Response, _next: NextFuncti
   res.status(500).json({ error: 'An unexpected server error occurred.' });
 });
 
-httpServer.listen(config.PORT, () => {
-  console.log(`Campus Finance Queue API listening on port ${config.PORT}`);
+async function startServer() {
+  await pool.execute(
+    `CREATE TABLE IF NOT EXISTS app_settings (
+      setting_key VARCHAR(64) NOT NULL PRIMARY KEY,
+      setting_value VARCHAR(255) NOT NULL
+    )`
+  );
+  await pool.execute(
+    'INSERT IGNORE INTO app_settings (setting_key, setting_value) VALUES (?, ?)',
+    ['live_highlights_enabled', '0']
+  );
+  httpServer.listen(config.PORT, () => {
+    console.log(`Campus Finance Queue API listening on port ${config.PORT}`);
+  });
+}
+
+void startServer().catch((error: unknown) => {
+  console.error('Campus Finance Queue API could not start:', error);
+  process.exitCode = 1;
+  void pool.end();
 });
