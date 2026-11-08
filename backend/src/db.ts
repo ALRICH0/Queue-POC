@@ -1,5 +1,5 @@
-import mysql from 'mysql2/promise';
-import { config } from './config.js';
+import mysql from "mysql2/promise";
+import { config } from "./config.js";
 
 export const pool = mysql.createPool({
   host: config.DB_HOST,
@@ -9,6 +9,6 @@ export const pool = mysql.createPool({
   database: config.DB_NAME,
   waitForConnections: true,
   connectionLimit: 10,
-  timezone: 'Z',
-  dateStrings: true
+  timezone: "Z",
+  dateStrings: true,
 });

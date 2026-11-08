@@ -1,6 +1,6 @@
-import type { Request } from 'express';
+import type { Request } from "express";
 
-export type Role = 'student' | 'cashier' | 'admin';
+export type Role = "student" | "cashier" | "admin";
 
 export interface AuthUser {
   id: number;
