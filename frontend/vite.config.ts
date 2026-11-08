@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
-    allowedHosts: ['footwear-looked-cat-instruction.trycloudflare.com'],
+    allowedHosts: ['martha-shirts-split-all.trycloudflare.com'],
     proxy: {
       '/api': { target: 'http://localhost:4000' },
       '/socket.io': { target: 'http://localhost:4000', ws: true }
