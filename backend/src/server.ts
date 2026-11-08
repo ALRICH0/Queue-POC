@@ -45,11 +45,21 @@ async function getTodayAnalytics() {
     waiting: number;
     average_wait_minutes: number | null;
   })[]>(
-    `SELECT COUNT(*) AS total,
+    `WITH served_intervals AS (
+       SELECT h.created_at AS served_at,
+              LAG(h.created_at) OVER (ORDER BY h.created_at, h.id) AS previous_served_at
+       FROM queue_history_logs h
+       JOIN queues q ON q.id = h.queue_id
+       WHERE q.scheduled_date = CURRENT_DATE() AND h.action = 'next'
+     )
+     SELECT COUNT(*) AS total,
             SUM(status = 'completed') AS completed,
             SUM(status = 'waiting') AS waiting,
-            ROUND(AVG(CASE WHEN served_at IS NOT NULL
-              THEN TIMESTAMPDIFF(MINUTE, created_at, served_at) END), 1) AS average_wait_minutes
+            (
+              SELECT ROUND(AVG(TIMESTAMPDIFF(SECOND, previous_served_at, served_at)) / 60, 1)
+              FROM served_intervals
+              WHERE previous_served_at IS NOT NULL
+            ) AS average_wait_minutes
      FROM queues WHERE scheduled_date = CURRENT_DATE()`
   );
   return rows[0];

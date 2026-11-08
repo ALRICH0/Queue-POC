@@ -217,6 +217,7 @@ export async function changeQueueStatus(
   const connection = await pool.getConnection();
   let notify: { email: string; ticket: string; message: string } | undefined;
   let result: Record<string, unknown> = {};
+  let recalledTicketId: number | undefined;
   try {
     await connection.beginTransaction();
     let selectedId = queueId;
@@ -237,6 +238,7 @@ export async function changeQueueStatus(
       selectedId = waiting[0].id;
     }
     if (!selectedId) throw new Error('Select a ticket first.');
+    if (action === 'recall') recalledTicketId = Number(selectedId);
 
     const [rows] = await connection.execute<RowDataPacket[]>(
       `SELECT q.id, q.ticket_number, q.status, q.scheduled_date, q.counter_id,
@@ -292,6 +294,7 @@ export async function changeQueueStatus(
   } finally {
     connection.release();
   }
+  if (recalledTicketId !== undefined) io.emit('ticket:recalled', { ticketId: recalledTicketId });
   if (notify?.message) await notifyAndEmit(io, notify);
   else await emitQueue(io);
   return result;

@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
-    allowedHosts: ['sing-movies-than-synthetic.trycloudflare.com'],
+    allowedHosts: ['derived-bigger-tommy-live.trycloudflare.com'],
     proxy: {
       '/api': { target: 'http://localhost:4000' },
       '/socket.io': { target: 'http://localhost:4000', ws: true }
