@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="800" viewBox="0 0 1600 800" fill="none">
+  <metadata>
+    Stylized star connections redrawn from traditional constellation charts.
+    References:
+    https://www.constellation-guide.com/constellation-list/orion-constellation/
+    https://www.constellation-guide.com/constellation-list/cassiopeia-constellation/
+    https://www.constellation-guide.com/constellation-list/ursa-major-constellation/
+    https://www.constellation-guide.com/constellation-list/cygnus-constellation/
+    https://www.constellation-guide.com/constellation-list/leo-constellation/
+    https://www.constellation-guide.com/constellation-list/scorpius-constellation/
+    https://www.constellation-guide.com/constellation-list/crux-constellation/
+    https://www.constellation-guide.com/constellation-list/ursa-minor-constellation/
+    https://www.constellation-guide.com/constellation-list/aquila-constellation/
+    https://www.constellation-guide.com/constellation-list/gemini-constellation/
+    https://www.constellation-guide.com/constellation-list/lyra-constellation/
+    https://www.constellation-guide.com/constellation-list/taurus-constellation/
+    https://www.constellation-guide.com/constellation-list/sagittarius-constellation/
+    https://www.constellation-guide.com/constellation-list/libra-constellation/
+  </metadata>
+  <g stroke="#60C1E5" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.25" opacity=".32">
+    <!-- Orion: shoulders, belt, sword, and feet. -->
+    <g transform="translate(80 95) scale(.8)">
+      <path d="M22 18 105 27M22 18 37 72M105 27 88 71M37 72 63 77 88 71M37 72 14 137M88 71 111 144M63 77 58 92 59 106 59 119" />
+    </g>
+    <!-- Cassiopeia: the five-star W. -->
+    <g transform="translate(395 112) scale(1.05)">
+      <path d="m0 46 36-31 34 58 38-65 33 47 39-30" />
+    </g>
+    <!-- Ursa Major: the Big Dipper asterism. -->
+    <g transform="translate(760 90) scale(.9)">
+      <path d="m0 18 55 9 10 54-57-5-8-58Zm57 58 54 8 50 14 51-6" />
+    </g>
+    <!-- Cygnus: the Northern Cross. -->
+    <g transform="translate(1230 95) scale(.85)">
+      <path d="m74 0-5 61 5 72m-5-72L0 45m69 16 76-28" />
+    </g>
+    <!-- Leo: the sickle-shaped head and triangular hindquarters. -->
+    <g transform="translate(135 435) scale(.8)">
+      <path d="M0 52 24 15 58 19 83 47 69 79 37 98 7 88 0 52M37 98 59 151 119 141 152 171M119 141 92 203" />
+    </g>
+    <!-- Scorpius: claws, Antares, and the curving tail. -->
+    <g transform="translate(500 420) scale(.77)">
+      <path d="m0 0 25 23 30-7 22-26m-52 33 5 35 33 20 39-1 35 19 42 17 42-7 33 23-5 36-30 20-23-15-1-26 21-15 33 23" />
+    </g>
+    <!-- Crux: the Southern Cross and its fifth, offset star. -->
+    <g transform="translate(940 440) scale(.95)">
+      <path d="m54 0-9 61-5 72m5-72L0 43m45 18 53-18m-53 18 7 42" />
+    </g>
+    <!-- Ursa Minor: the Little Dipper with Polaris at the handle tip. -->
+    <g transform="translate(1200 555) scale(.78)">
+      <path d="M35 25 80 35 90 76 50 86 0 62 35 25M0 62-22 37-36 11-66-10" />
+    </g>
+    <!-- Aquila: Altair flanked by its two bright neighboring stars. -->
+    <g transform="translate(570 625) scale(.9)">
+      <path d="m0 0 57 42 63-31m-63 31-4 60" />
+    </g>
+    <!-- Gemini: Castor and Pollux with their parallel star lines. -->
+    <g transform="translate(250 570) scale(.78)">
+      <path d="M0 0 30 18 42 59 32 102M30 18 67 5 78 43 70 87M42 59 78 43M32 102 70 87" />
+    </g>
+    <!-- Lyra: Vega above the small parallelogram. -->
+    <g transform="translate(1040 590) scale(.8)">
+      <path d="M0 0 38 29 66 67 28 82 0 0M38 29 66 67" />
+    </g>
+    <!-- Taurus: the V-shaped Hyades and the bull's horns. -->
+    <g transform="translate(1400 355) scale(.75)">
+      <path d="M0 28 45 63 83 21 117 0M83 21 128 47 157 12M45 63 79 116" />
+    </g>
+    <!-- Sagittarius: the recognizable Teapot asterism. -->
+    <g transform="translate(775 490) scale(.78)">
+      <path d="M0 30 43 0 86 13 83 57 42 70 0 30M83 57 115 38 136 62 108 82 83 57M0 30-28 55-17 84" />
+    </g>
+    <!-- Libra: its balance beam and four-star quadrangle. -->
+    <g transform="translate(930 265) scale(.78)">
+      <path d="M0 28 52 0 101 24M52 0 49 69M22 56 79 60M22 56 4 91M79 60 98 94" />
+    </g>
+  </g>
+  <g fill="#60C1E5" opacity=".36">
+    <g transform="translate(80 95) scale(.8)">
+      <circle cx="22" cy="18" r="3"/><circle cx="105" cy="27" r="2.6"/><circle cx="37" cy="72" r="2"/><circle cx="63" cy="77" r="2.8"/><circle cx="88" cy="71" r="2"/><circle cx="14" cy="137" r="2.5"/><circle cx="111" cy="144" r="3"/><circle cx="58" cy="92" r="1.8"/><circle cx="59" cy="106" r="1.8"/><circle cx="59" cy="119" r="1.8"/>
+    </g>
+    <g transform="translate(395 112) scale(1.05)">
+      <circle cx="0" cy="46" r="2.5"/><circle cx="36" cy="15" r="2"/><circle cx="70" cy="73" r="3"/><circle cx="108" cy="8" r="2.5"/><circle cx="141" cy="55" r="2"/><circle cx="180" cy="25" r="3"/>
+    </g>
+    <g transform="translate(760 90) scale(.9)">
+      <circle cx="0" cy="18" r="2.5"/><circle cx="55" cy="27" r="3"/><circle cx="65" cy="81" r="2"/><circle cx="8" cy="76" r="2.5"/><circle cx="57" cy="76" r="2.5"/><circle cx="111" cy="84" r="2.5"/><circle cx="161" cy="98" r="3"/><circle cx="212" cy="92" r="2.5"/>
+    </g>
+    <g transform="translate(1230 95) scale(.85)">
+      <circle cx="74" cy="0" r="3"/><circle cx="69" cy="61" r="2.5"/><circle cx="74" cy="133" r="3"/><circle cx="0" cy="45" r="2.5"/><circle cx="145" cy="33" r="2.5"/>
+    </g>
+    <g transform="translate(135 435) scale(.8)">
+      <circle cx="0" cy="52" r="2"/><circle cx="24" cy="15" r="2.8"/><circle cx="58" cy="19" r="2"/><circle cx="83" cy="47" r="2.5"/><circle cx="69" cy="79" r="2"/><circle cx="37" cy="98" r="3"/><circle cx="7" cy="88" r="2"/><circle cx="59" cy="151" r="2"/><circle cx="119" cy="141" r="2.5"/><circle cx="152" cy="171" r="2"/><circle cx="92" cy="203" r="2"/>
+    </g>
+    <g transform="translate(500 420) scale(.77)">
+      <circle cx="0" cy="0" r="2"/><circle cx="25" cy="23" r="2.5"/><circle cx="55" cy="16" r="3.2"/><circle cx="77" cy="-10" r="2"/><circle cx="25" cy="23" r="2"/><circle cx="30" cy="58" r="2"/><circle cx="63" cy="78" r="2.2"/><circle cx="102" cy="77" r="2.5"/><circle cx="137" cy="96" r="2"/><circle cx="179" cy="113" r="2.5"/><circle cx="221" cy="106" r="3"/><circle cx="254" cy="129" r="2"/><circle cx="249" cy="165" r="2.5"/><circle cx="219" cy="185" r="3"/><circle cx="196" cy="170" r="2.5"/><circle cx="195" cy="144" r="2"/><circle cx="216" cy="129" r="2.5"/><circle cx="249" cy="152" r="2"/>
+    </g>
+    <g transform="translate(940 440) scale(.95)">
+      <circle cx="54" cy="0" r="3"/><circle cx="45" cy="61" r="2.5"/><circle cx="40" cy="133" r="3"/><circle cx="0" cy="43" r="2.5"/><circle cx="98" cy="43" r="2.5"/><circle cx="52" cy="103" r="2"/>
+    </g>
+    <g transform="translate(1200 555) scale(.78)">
+      <circle cx="35" cy="25" r="2.2"/><circle cx="80" cy="35" r="2.5"/><circle cx="90" cy="76" r="2.2"/><circle cx="50" cy="86" r="2.5"/><circle cx="0" cy="62" r="2"/><circle cx="-22" cy="37" r="2"/><circle cx="-36" cy="11" r="2"/><circle cx="-66" cy="-10" r="3.2"/>
+    </g>
+    <g transform="translate(570 625) scale(.9)">
+      <circle cx="0" cy="0" r="2.5"/><circle cx="57" cy="42" r="3.2"/><circle cx="120" cy="11" r="2.5"/><circle cx="53" cy="102" r="2.5"/>
+    </g>
+    <g transform="translate(250 570) scale(.78)">
+      <circle cx="0" cy="0" r="3"/><circle cx="30" cy="18" r="2.2"/><circle cx="42" cy="59" r="2.3"/><circle cx="32" cy="102" r="2.4"/><circle cx="67" cy="5" r="2.8"/><circle cx="78" cy="43" r="2"/><circle cx="70" cy="87" r="2.5"/>
+    </g>
+    <g transform="translate(1040 590) scale(.8)">
+      <circle cx="0" cy="0" r="3.3"/><circle cx="38" cy="29" r="2.3"/><circle cx="66" cy="67" r="2.5"/><circle cx="28" cy="82" r="2"/>
+    </g>
+    <g transform="translate(1400 355) scale(.75)">
+      <circle cx="0" cy="28" r="2"/><circle cx="45" cy="63" r="2.7"/><circle cx="83" cy="21" r="3"/><circle cx="117" cy="0" r="2.5"/><circle cx="128" cy="47" r="2"/><circle cx="157" cy="12" r="2.5"/><circle cx="79" cy="116" r="2"/>
+    </g>
+    <g transform="translate(775 490) scale(.78)">
+      <circle cx="0" cy="30" r="2.5"/><circle cx="43" cy="0" r="2.6"/><circle cx="86" cy="13" r="3"/><circle cx="83" cy="57" r="2"/><circle cx="42" cy="70" r="2.5"/><circle cx="115" cy="38" r="2.4"/><circle cx="136" cy="62" r="2.8"/><circle cx="108" cy="82" r="2"/><circle cx="-28" cy="55" r="2"/><circle cx="-17" cy="84" r="2.5"/>
+    </g>
+    <g transform="translate(930 265) scale(.78)">
+      <circle cx="0" cy="28" r="2.4"/><circle cx="52" cy="0" r="3"/><circle cx="101" cy="24" r="2.6"/><circle cx="49" cy="69" r="2"/><circle cx="22" cy="56" r="2.3"/><circle cx="79" cy="60" r="2.5"/><circle cx="4" cy="91" r="2"/><circle cx="98" cy="94" r="2.2"/>
+    </g>
+    <circle cx="320" cy="340" r="1.4"/><circle cx="1060" cy="190" r="1.5"/><circle cx="1510" cy="320" r="1.6"/><circle cx="780" cy="570" r="1.4"/><circle cx="300" cy="750" r="1.5"/><circle cx="1050" cy="760" r="1.5"/><circle cx="1480" cy="750" r="1.4"/><circle cx="820" cy="330" r="1.3"/><circle cx="380" cy="470" r="1.3"/><circle cx="1370" cy="230" r="1.4"/><circle cx="900" cy="720" r="1.3"/><circle cx="40" cy="300" r="1.2"/><circle cx="1560" cy="590" r="1.4"/><circle cx="690" cy="170" r="1.2"/>
+    <g opacity=".65">
+      <circle cx="80" cy="280" r="1.5"/><circle cx="225" cy="228" r="1.2"/><circle cx="350" cy="195" r="1.4"/><circle cx="680" cy="255" r="1.5"/><circle cx="1105" cy="220" r="1.2"/><circle cx="1290" cy="258" r="1.5"/><circle cx="1540" cy="210" r="1.2"/>
+      <circle cx="55" cy="390" r="1.3"/><circle cx="320" cy="390" r="1.6"/><circle cx="445" cy="355" r="1.2"/><circle cx="690" cy="365" r="1.4"/><circle cx="1085" cy="395" r="1.5"/><circle cx="1240" cy="355" r="1.2"/><circle cx="1580" cy="450" r="1.6"/>
+      <circle cx="70" cy="545" r="1.2"/><circle cx="365" cy="525" r="1.5"/><circle cx="475" cy="560" r="1.3"/><circle cx="710" cy="445" r="1.5"/><circle cx="1125" cy="480" r="1.2"/><circle cx="1325" cy="540" r="1.5"/><circle cx="1525" cy="520" r="1.2"/>
+      <circle cx="115" cy="680" r="1.4"/><circle cx="420" cy="690" r="1.2"/><circle cx="740" cy="740" r="1.5"/><circle cx="990" cy="690" r="1.3"/><circle cx="1160" cy="730" r="1.4"/><circle cx="1400" cy="680" r="1.2"/><circle cx="1580" cy="745" r="1.5"/>
+    </g>
+  </g>
+  <g fill="#A0E0EF" opacity=".18">
+    <circle cx="24" cy="82" r="1.1"/><circle cx="278" cy="44" r=".8"/><circle cx="332" cy="110" r="1.2"/><circle cx="515" cy="42" r="1"/><circle cx="720" cy="76" r=".8"/><circle cx="845" cy="35" r="1.2"/><circle cx="1010" cy="85" r=".9"/><circle cx="1172" cy="47" r="1.1"/><circle cx="1518" cy="83" r="1.2"/>
+    <circle cx="51" cy="184" r=".9"/><circle cx="250" cy="165" r="1.2"/><circle cx="315" cy="242" r=".8"/><circle cx="588" cy="170" r="1.1"/><circle cx="739" cy="225" r=".9"/><circle cx="875" cy="160" r="1.2"/><circle cx="1160" cy="190" r=".8"/><circle cx="1330" cy="153" r="1.1"/><circle cx="1563" cy="172" r=".9"/>
+    <circle cx="115" cy="330" r="1.1"/><circle cx="285" cy="300" r=".9"/><circle cx="395" cy="328" r="1.2"/><circle cx="605" cy="300" r=".8"/><circle cx="745" cy="350" r="1.1"/><circle cx="900" cy="313" r=".9"/><circle cx="1105" cy="333" r="1.2"/><circle cx="1325" cy="307" r=".8"/><circle cx="1490" cy="355" r="1"/>
+    <circle cx="35" cy="470" r=".9"/><circle cx="280" cy="445" r="1.1"/><circle cx="410" cy="485" r=".8"/><circle cx="620" cy="450" r="1.2"/><circle cx="880" cy="460" r=".9"/><circle cx="1065" cy="435" r="1.1"/><circle cx="1268" cy="475" r=".8"/><circle cx="1450" cy="445" r="1.2"/><circle cx="1570" cy="495" r=".9"/>
+    <circle cx="84" cy="610" r="1.2"/><circle cx="315" cy="600" r=".8"/><circle cx="470" cy="640" r="1"/><circle cx="690" cy="590" r=".9"/><circle cx="860" cy="625" r="1.2"/><circle cx="1080" cy="605" r=".8"/><circle cx="1290" cy="635" r="1.1"/><circle cx="1505" cy="610" r=".9"/>
+    <circle cx="48" cy="765" r="1"/><circle cx="230" cy="730" r=".8"/><circle cx="360" cy="780" r="1.2"/><circle cx="525" cy="735" r=".9"/><circle cx="810" cy="780" r="1.1"/><circle cx="940" cy="735" r=".8"/><circle cx="1120" cy="780" r="1.2"/><circle cx="1335" cy="730" r=".9"/><circle cx="1540" cy="785" r="1.1"/>
+  </g>
+  <g fill="#F5F5F5" opacity=".12">
+    <circle cx="175" cy="36" r=".8"/><circle cx="465" cy="130" r=".9"/><circle cx="645" cy="95" r=".7"/><circle cx="930" cy="52" r=".8"/><circle cx="1080" cy="115" r=".9"/><circle cx="1420" cy="66" r=".7"/>
+    <circle cx="155" cy="250" r=".8"/><circle cx="535" cy="215" r=".7"/><circle cx="980" cy="250" r=".9"/><circle cx="1200" cy="290" r=".8"/><circle cx="1440" cy="235" r=".7"/>
+    <circle cx="190" cy="400" r=".9"/><circle cx="550" cy="385" r=".8"/><circle cx="825" cy="410" r=".7"/><circle cx="1175" cy="380" r=".9"/><circle cx="1395" cy="420" r=".8"/>
+    <circle cx="180" cy="555" r=".7"/><circle cx="560" cy="545" r=".9"/><circle cx="780" cy="520" r=".8"/><circle cx="1000" cy="560" r=".7"/><circle cx="1435" cy="565" r=".9"/>
+    <circle cx="165" cy="700" r=".8"/><circle cx="610" cy="690" r=".7"/><circle cx="910" cy="670" r=".9"/><circle cx="1250" cy="700" r=".8"/><circle cx="1470" cy="720" r=".7"/>
+  </g>
+  <g fill="#60C1E5" opacity=".3">
+    <circle cx="205" cy="92" r="1.7"/><circle cx="560" cy="102" r="1.5"/><circle cx="955" cy="105" r="1.8"/><circle cx="1455" cy="115" r="1.6"/>
+    <circle cx="90" cy="355" r="1.6"/><circle cx="490" cy="280" r="1.7"/><circle cx="1010" cy="355" r="1.5"/><circle cx="1380" cy="315" r="1.8"/>
+    <circle cx="250" cy="495" r="1.5"/><circle cx="680" cy="390" r="1.8"/><circle cx="1150" cy="500" r="1.6"/><circle cx="1530" cy="390" r="1.7"/>
+    <circle cx="380" cy="655" r="1.8"/><circle cx="720" cy="685" r="1.5"/><circle cx="1000" cy="635" r="1.7"/><circle cx="1370" cy="590" r="1.5"/>
+  </g>
+</svg>

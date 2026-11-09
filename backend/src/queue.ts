@@ -45,18 +45,7 @@ export async function appendHistory(
 }
 
 async function emitQueue(io: Server) {
-  const today = dateString(new Date());
-  const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT q.id, q.ticket_number, q.status, q.scheduled_date, q.created_at, q.served_at,
-            q.completed_at, q.counter_id, c.name AS counter_name, t.name AS transaction_name
-     FROM queues q
-     JOIN transaction_types t ON t.id = q.transaction_type_id
-     LEFT JOIN counters c ON c.id = q.counter_id
-     WHERE q.scheduled_date = ? AND q.status IN ('waiting', 'serving')
-     ORDER BY (q.status = 'serving') DESC, q.created_at ASC`,
-    [today],
-  );
-  io.emit("queue:updated", { date: today, queues: rows });
+  io.emit("queue:updated", await getDisplayQueue());
 }
 
 export async function notifyAndEmit(
@@ -246,14 +235,26 @@ export async function changeQueueStatus(
         throw new Error(
           "Complete or transfer the current ticket before calling the next student.",
         );
+      const [serviceRows] = await connection.execute<RowDataPacket[]>(
+        "SELECT transaction_type_id FROM counter_transaction_types WHERE counter_id = ?",
+        [counterId],
+      );
+      const transactionTypeIds = serviceRows.map((row) =>
+        Number(row.transaction_type_id),
+      );
+      if (!transactionTypeIds.length)
+        throw new Error("No services are assigned to this window.");
       const targetDate = scheduledDate ?? dateString(new Date());
+      const placeholders = transactionTypeIds.map(() => "?").join(", ");
       const [waiting] = await connection.execute<RowDataPacket[]>(
-        `SELECT id FROM queues WHERE scheduled_date = ? AND status = 'waiting'
+        `SELECT id FROM queues
+         WHERE scheduled_date = ? AND status = 'waiting'
+           AND transaction_type_id IN (${placeholders})
          ORDER BY created_at, id LIMIT 1 FOR UPDATE`,
-        [targetDate],
+        [targetDate, ...transactionTypeIds],
       );
       if (!waiting.length)
-        throw new Error("There are no waiting tickets for this date.");
+        throw new Error("There are no waiting tickets assigned to this window.");
       selectedId = waiting[0].id;
     }
     if (!selectedId) throw new Error("Select a ticket first.");
@@ -336,15 +337,37 @@ export async function changeQueueStatus(
 
 export async function getDisplayQueue() {
   const today = dateString(new Date());
-  const [rows] = await pool.execute<RowDataPacket[]>(
-    `SELECT q.id, q.ticket_number, q.status, q.scheduled_date, q.served_at,
-            c.name AS counter_name, t.name AS transaction_name
+  const [[counterRows], [rows]] = await Promise.all([
+    pool.execute<(RowDataPacket & { total: number | string })[]>(
+      "SELECT COUNT(*) AS total FROM counters WHERE is_active = 1",
+    ),
+    pool.execute<RowDataPacket[]>(
+      `SELECT q.id, q.ticket_number, q.status, q.scheduled_date, q.served_at,
+            q.counter_id, c.name AS counter_name, c.is_active AS counter_is_active,
+            t.name AS transaction_name
      FROM queues q
      JOIN transaction_types t ON t.id = q.transaction_type_id
      LEFT JOIN counters c ON c.id = q.counter_id
      WHERE q.scheduled_date = ? AND q.status IN ('waiting', 'serving')
-     ORDER BY (q.status = 'serving') DESC, q.created_at ASC`,
-    [today],
-  );
-  return { date: today, queues: rows };
+     ORDER BY (q.status = 'serving') DESC, q.served_at ASC, q.created_at ASC, q.id ASC`,
+      [today],
+    ),
+  ]);
+  const activeCounterCount = Number(counterRows[0].total);
+  const servingCounterIds = new Set<string>();
+  const queues = rows.filter((row) => {
+    if (row.status !== "serving") return true;
+    if (
+      !row.counter_id ||
+      !row.counter_is_active ||
+      servingCounterIds.size >= activeCounterCount
+    ) {
+      return false;
+    }
+    const counterId = String(row.counter_id);
+    if (servingCounterIds.has(counterId)) return false;
+    servingCounterIds.add(counterId);
+    return true;
+  });
+  return { date: today, activeCounterCount, queues };
 }

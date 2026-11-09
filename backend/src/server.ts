@@ -72,21 +72,14 @@ async function getTodayAnalytics() {
       average_wait_minutes: number | null;
     })[]
   >(
-    `WITH served_intervals AS (
-       SELECT h.created_at AS served_at,
-              LAG(h.created_at) OVER (ORDER BY h.created_at, h.id) AS previous_served_at
-       FROM queue_history_logs h
-       JOIN queues q ON q.id = h.queue_id
-       WHERE q.scheduled_date = CURRENT_DATE() AND h.action = 'next'
-     )
-     SELECT COUNT(*) AS total,
-            SUM(status = 'completed') AS completed,
-            SUM(status = 'waiting') AS waiting,
-            (
-              SELECT ROUND(AVG(TIMESTAMPDIFF(SECOND, previous_served_at, served_at)) / 60, 1)
-              FROM served_intervals
-              WHERE previous_served_at IS NOT NULL
-            ) AS average_wait_minutes
+    `SELECT COUNT(*) AS total,
+           SUM(status = 'completed') AS completed,
+           SUM(status = 'waiting') AS waiting,
+           (
+             SELECT ROUND(AVG(TIMESTAMPDIFF(SECOND, created_at, served_at)) / 60, 1)
+             FROM queues
+             WHERE scheduled_date = CURRENT_DATE() AND served_at IS NOT NULL
+           ) AS average_wait_minutes
      FROM queues WHERE scheduled_date = CURRENT_DATE()`,
   );
   return rows[0];
@@ -510,7 +503,7 @@ app.get(
       return;
     }
     const [rows] = await pool.execute<RowDataPacket[]>(
-      `SELECT q.id, q.ticket_number, q.scheduled_date, q.status, q.created_at, q.served_at,
+      `SELECT q.id, q.ticket_number, q.transaction_type_id, q.scheduled_date, q.status, q.created_at, q.served_at,
             q.completed_at, q.counter_id, c.name AS counter_name, t.name AS transaction_name,
             s.school_id, s.full_name AS student_name
      FROM queues q
@@ -524,7 +517,26 @@ app.get(
     const [counters] = await pool.execute<RowDataPacket[]>(
       "SELECT id, name FROM counters WHERE is_active = 1 ORDER BY name",
     );
-    res.json({ queues: rows, counters });
+    const [assignments] = await pool.execute<RowDataPacket[]>(
+      `SELECT a.counter_id, a.transaction_type_id
+       FROM counter_transaction_types a
+       JOIN counters c ON c.id = a.counter_id AND c.is_active = 1`,
+    );
+    const serviceIdsByCounter = new Map<number, number[]>();
+    for (const assignment of assignments) {
+      const counterId = Number(assignment.counter_id);
+      const serviceIds = serviceIdsByCounter.get(counterId) ?? [];
+      serviceIds.push(Number(assignment.transaction_type_id));
+      serviceIdsByCounter.set(counterId, serviceIds);
+    }
+    res.json({
+      queues: rows,
+      counters: counters.map((counter) => ({
+        ...counter,
+        transaction_type_ids:
+          serviceIdsByCounter.get(Number(counter.id)) ?? [],
+      })),
+    });
   }),
 );
 
@@ -707,6 +719,20 @@ app.get(
     const [counters] = await pool.execute<RowDataPacket[]>(
       "SELECT id, name, is_active FROM counters ORDER BY name",
     );
+    const [counterServices] = await pool.execute<RowDataPacket[]>(
+      "SELECT counter_id, transaction_type_id FROM counter_transaction_types ORDER BY counter_id, transaction_type_id",
+    );
+    const serviceIdsByCounter = new Map<number, number[]>();
+    for (const assignment of counterServices) {
+      const counterId = Number(assignment.counter_id);
+      const serviceIds = serviceIdsByCounter.get(counterId) ?? [];
+      serviceIds.push(Number(assignment.transaction_type_id));
+      serviceIdsByCounter.set(counterId, serviceIds);
+    }
+    const countersWithServices = counters.map((counter) => ({
+      ...counter,
+      transaction_type_ids: serviceIdsByCounter.get(Number(counter.id)) ?? [],
+    }));
     const [types] = await pool.execute<RowDataPacket[]>(
       "SELECT id, name, description, is_active FROM transaction_types ORDER BY name",
     );
@@ -716,7 +742,7 @@ app.get(
     res.json({
       analytics,
       capacities,
-      counters,
+      counters: countersWithServices,
       transactionTypes: types,
       staff,
     });
@@ -1329,6 +1355,81 @@ app.put(
         return;
       }
       throw error;
+    }
+  }),
+);
+
+app.put(
+  "/api/admin/counters/:id/services",
+  allowRoles("admin"),
+  asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().safeParse(req.params.id);
+    const input = z
+      .object({
+        transactionTypeIds: z.array(z.number().int().positive()).max(100),
+      })
+      .safeParse(req.body);
+    if (!id.success || !input.success) {
+      res.status(400).json({ error: "Choose valid services for this window." });
+      return;
+    }
+    if (
+      new Set(input.data.transactionTypeIds).size !==
+      input.data.transactionTypeIds.length
+    ) {
+      res
+        .status(400)
+        .json({ error: "Each service can only be assigned once." });
+      return;
+    }
+
+    const connection = await pool.getConnection();
+    try {
+      await connection.beginTransaction();
+      const [counters] = await connection.execute<RowDataPacket[]>(
+        "SELECT id FROM counters WHERE id = ? FOR UPDATE",
+        [id.data],
+      );
+      if (!counters.length) {
+        await connection.rollback();
+        res.status(404).json({ error: "Window not found." });
+        return;
+      }
+
+      const transactionTypeIds = input.data.transactionTypeIds;
+      if (transactionTypeIds.length) {
+        const placeholders = transactionTypeIds.map(() => "?").join(", ");
+        const [types] = await connection.execute<RowDataPacket[]>(
+          `SELECT id FROM transaction_types WHERE id IN (${placeholders})`,
+          transactionTypeIds,
+        );
+        if (types.length !== transactionTypeIds.length) {
+          await connection.rollback();
+          res
+            .status(400)
+            .json({ error: "One or more selected services no longer exist." });
+          return;
+        }
+      }
+
+      await connection.execute(
+        "DELETE FROM counter_transaction_types WHERE counter_id = ?",
+        [id.data],
+      );
+      for (const transactionTypeId of transactionTypeIds) {
+        await connection.execute(
+          "INSERT INTO counter_transaction_types (counter_id, transaction_type_id) VALUES (?, ?)",
+          [id.data, transactionTypeId],
+        );
+      }
+      await connection.commit();
+      io.emit("counter:services:updated", { counterId: id.data });
+      res.json({ transactionTypeIds });
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
     }
   }),
 );

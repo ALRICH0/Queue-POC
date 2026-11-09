@@ -41,6 +41,16 @@ CREATE TABLE IF NOT EXISTS transaction_types (
   is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
 
+CREATE TABLE IF NOT EXISTS counter_transaction_types (
+  counter_id BIGINT UNSIGNED NOT NULL,
+  transaction_type_id BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (counter_id, transaction_type_id),
+  CONSTRAINT fk_counter_transaction_counter
+    FOREIGN KEY (counter_id) REFERENCES counters(id) ON DELETE CASCADE,
+  CONSTRAINT fk_counter_transaction_type
+    FOREIGN KEY (transaction_type_id) REFERENCES transaction_types(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS app_settings (
   setting_key VARCHAR(64) NOT NULL PRIMARY KEY,
   setting_value VARCHAR(255) NOT NULL

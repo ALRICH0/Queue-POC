@@ -42,6 +42,7 @@ For hot reload while developing, run `npm run dev:web` and open `http://localhos
    ```powershell
    Get-Content backend\sql\migrations\20261108_profile_pictures.sql | mysql -u root -p campus_queue
    Get-Content backend\sql\migrations\20261108_reusable_cancelled_ticket_numbers.sql | mysql -u root -p campus_queue
+   Get-Content backend\sql\migrations\20261109_counter_transaction_types.sql | mysql -u root -p campus_queue
    ```
 
 2. Copy `backend\.env.example` to `backend\.env` and set MySQL credentials and a unique JWT secret (at least 32 characters). Configure `SMTP_*` values to send student emails. Without SMTP settings, tickets still work, but notification attempts are logged to the API console.

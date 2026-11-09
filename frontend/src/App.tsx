@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type CSSProperties,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -24,7 +25,6 @@ import {
   ChevronRight,
   CircleHelp,
   Clock3,
-  Command,
   CreditCard,
   FileText,
   GraduationCap,
@@ -34,6 +34,7 @@ import {
   Menu,
   Moon,
   MoreHorizontal,
+  PanelsTopLeft,
   Pencil,
   Plus,
   RefreshCw,
@@ -53,7 +54,7 @@ const API =
   import.meta.env.VITE_API_URL ??
   (import.meta.env.DEV ? "" : "http://localhost:4000");
 const BASE_PATH = import.meta.env.BASE_URL.replace(/\/$/, "");
-const appPath = (path = "") => `${BASE_PATH}${path}`;
+const appPath = (path = "") => `${BASE_PATH}${path || "/"}`;
 
 type User = {
   id: number;
@@ -86,7 +87,11 @@ type TicketRow = {
   school_id?: string;
 };
 type ServiceType = { id: number; name: string; description?: string };
-type Counter = { id: number; name: string };
+type Counter = {
+  id: number;
+  name: string;
+  transaction_type_ids?: number[];
+};
 type StudentAccount = {
   id: number;
   school_id: string;
@@ -108,7 +113,10 @@ type Dashboard = {
     booked: number;
     is_open: boolean;
   }[];
-  counters: (Counter & { is_active: boolean })[];
+  counters: (Counter & {
+    is_active: boolean;
+    transaction_type_ids: number[];
+  })[];
   transactionTypes: (ServiceType & { is_active: boolean })[];
   staff: {
     id: number;
@@ -348,6 +356,7 @@ function App() {
       return null;
     }
   });
+  const notificationPermissionRequestedRef = useRef(false);
   const api = useApi(token);
   const [services, setServices] = useState<ServiceType[]>([]);
   const [notice, setNotice] = useState("");
@@ -361,6 +370,17 @@ function App() {
     document.documentElement.dataset.theme = darkMode ? "dark" : "light";
     localStorage.setItem("campus-queue-theme", darkMode ? "dark" : "light");
   }, [darkMode]);
+
+  useEffect(() => {
+    if (
+      user?.role !== "student" ||
+      notificationPermissionRequestedRef.current
+    ) {
+      return;
+    }
+    notificationPermissionRequestedRef.current = true;
+    void requestStudentNotificationPermission().then(setNotice);
+  }, [user?.role]);
 
   const toggleTheme = () => setDarkMode((current) => !current);
 
@@ -416,9 +436,6 @@ function App() {
     localStorage.setItem("campus-queue-user", JSON.stringify(data.user));
     setToken(data.token);
     setUser(data.user);
-    if (data.user.role === "student") {
-      void requestStudentNotificationPermission().then(setNotice);
-    }
   };
 
   const registerStudent = async (
@@ -435,7 +452,6 @@ function App() {
     localStorage.setItem("campus-queue-user", JSON.stringify(data.user));
     setToken(data.token);
     setUser(data.user);
-    void requestStudentNotificationPermission().then(setNotice);
   };
 
   const signOut = () => {
@@ -617,7 +633,7 @@ function LoginScreen({
               required
               value={identifier}
               onChange={(event) => setIdentifier(event.target.value)}
-              placeholder="Enter school ID or staff username"
+              placeholder="Enter school ID"
             />
             {creatingAccount && (
               <>
@@ -640,7 +656,7 @@ function LoginScreen({
                   required
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
-                  placeholder="you@example.edu"
+                  placeholder="Enter email address"
                 />
               </>
             )}
@@ -1760,57 +1776,58 @@ function Layout({
           </section>
         </div>
       )}
-      {photoRemoveConfirmOpen && createPortal(
-        <div
-          className="signout-backdrop photo-remove-backdrop"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !photoRemoving)
-              setPhotoRemoveConfirmOpen(false);
-          }}
-        >
-          <section
-            className="signout-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="photo-remove-title"
-            aria-describedby="photo-remove-description"
+      {photoRemoveConfirmOpen &&
+        createPortal(
+          <div
+            className="signout-backdrop photo-remove-backdrop"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !photoRemoving)
+                setPhotoRemoveConfirmOpen(false);
+            }}
           >
-            <div className="signout-icon">
-              <Trash2 size={19} />
-            </div>
-            <h2 id="photo-remove-title">Remove profile photo?</h2>
-            <p id="photo-remove-description">
-              Your profile photo will be deleted and your initials will be shown
-              instead.
-            </p>
-            {photoError && (
-              <p className="account-error" role="alert">
-                {photoError}
+            <section
+              className="signout-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="photo-remove-title"
+              aria-describedby="photo-remove-description"
+            >
+              <div className="signout-icon">
+                <Trash2 size={19} />
+              </div>
+              <h2 id="photo-remove-title">Remove profile photo?</h2>
+              <p id="photo-remove-description">
+                Your profile photo will be deleted and your initials will be
+                shown instead.
               </p>
-            )}
-            <div className="signout-actions">
-              <button
-                className="signout-cancel"
-                type="button"
-                disabled={photoRemoving}
-                onClick={() => setPhotoRemoveConfirmOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                className="signout-confirm"
-                type="button"
-                disabled={photoRemoving}
-                onClick={() => void removeProfilePhoto()}
-              >
-                {photoRemoving ? "Removing…" : "Remove photo"}
-              </button>
-            </div>
-          </section>
-        </div>,
-        document.body,
-      )}
+              {photoError && (
+                <p className="account-error" role="alert">
+                  {photoError}
+                </p>
+              )}
+              <div className="signout-actions">
+                <button
+                  className="signout-cancel"
+                  type="button"
+                  disabled={photoRemoving}
+                  onClick={() => setPhotoRemoveConfirmOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="signout-confirm"
+                  type="button"
+                  disabled={photoRemoving}
+                  onClick={() => void removeProfilePhoto()}
+                >
+                  {photoRemoving ? "Removing…" : "Remove photo"}
+                </button>
+              </div>
+            </section>
+          </div>,
+          document.body,
+        )}
       {signOutConfirmOpen && (
         <div
           className="signout-backdrop"
@@ -2021,6 +2038,7 @@ function TicketTable({
   showActions = true,
   studentActions = false,
   emptyMessage,
+  emptyDescription,
   onAction,
   onEditTicket,
   onDeleteTicket,
@@ -2032,6 +2050,7 @@ function TicketTable({
   showActions?: boolean;
   studentActions?: boolean;
   emptyMessage?: string;
+  emptyDescription?: string;
   onAction?: (
     action: "next" | "recall" | "complete" | "transfer",
     row: TicketRow,
@@ -2049,9 +2068,10 @@ function TicketTable({
         </div>
         <strong>{emptyMessage ?? "No tickets yet"}</strong>
         <span>
-          {emptyMessage
-            ? "All tickets for this date have been served."
-            : "When tickets are created, they’ll appear here."}
+          {emptyDescription ??
+            (emptyMessage
+              ? "All tickets for this date have been served."
+              : "When tickets are created, they’ll appear here.")}
         </span>
       </div>
     );
@@ -2251,24 +2271,39 @@ function StudentApp({
       audio.currentTime = 0;
       void audio.play().catch(() => {
         notificationPlaysRemainingRef.current = 0;
-        setError("Your browser blocked the notification sound. Check your browser’s sound permissions.");
+        setError(
+          "Your browser blocked the notification sound. Check your browser’s sound permissions.",
+        );
       });
     };
     audio.onended = playNext;
     playNext();
   }, []);
-  const load = useCallback(async (recalledTicketId?: number) => {
-    const data = await api<{ tickets: TicketRow[] }>("/student/tickets");
-    const previousStatuses = ticketStatusesRef.current;
-    const newlyServing = previousStatuses !== null && data.tickets.some(
-      (ticket) => ticket.status === "serving" && previousStatuses.get(ticket.id) !== "serving",
-    );
-    const recalledTicketIsServing = recalledTicketId !== undefined &&
-      data.tickets.some((ticket) => ticket.id === recalledTicketId && ticket.status === "serving");
-    ticketStatusesRef.current = new Map(data.tickets.map((ticket) => [ticket.id, ticket.status]));
-    setTickets(data.tickets);
-    if (newlyServing || recalledTicketIsServing) playServingNotification();
-  }, [api, playServingNotification]);
+  const load = useCallback(
+    async (recalledTicketId?: number) => {
+      const data = await api<{ tickets: TicketRow[] }>("/student/tickets");
+      const previousStatuses = ticketStatusesRef.current;
+      const newlyServing =
+        previousStatuses !== null &&
+        data.tickets.some(
+          (ticket) =>
+            ticket.status === "serving" &&
+            previousStatuses.get(ticket.id) !== "serving",
+        );
+      const recalledTicketIsServing =
+        recalledTicketId !== undefined &&
+        data.tickets.some(
+          (ticket) =>
+            ticket.id === recalledTicketId && ticket.status === "serving",
+        );
+      ticketStatusesRef.current = new Map(
+        data.tickets.map((ticket) => [ticket.id, ticket.status]),
+      );
+      setTickets(data.tickets);
+      if (newlyServing || recalledTicketIsServing) playServingNotification();
+    },
+    [api, playServingNotification],
+  );
   useEffect(() => {
     servingAudioRef.current = new Audio(servingNotificationSound);
     servingAudioRef.current.preload = "auto";
@@ -2846,18 +2881,24 @@ function OperatorApp({
         .then((data) => {
           setRows(data.queues);
           setCounters(data.counters);
-          if (!counter && data.counters.length)
-            setCounter(String(data.counters[0].id));
+          setCounter((current) =>
+            current && data.counters.some((item) => String(item.id) === current)
+              ? current
+              : String(data.counters[0]?.id ?? ""),
+          );
         })
         .catch((caught: Error) => setError(caught.message)),
-    [api, counter, date],
+    [api, date],
   );
   useEffect(() => {
     load();
     const socket = io(API || window.location.origin);
     socket.on("queue:updated", load);
+    socket.on("counter:services:updated", load);
+    const timer = window.setInterval(load, 30000);
     return () => {
       socket.disconnect();
+      window.clearInterval(timer);
     };
   }, [load]);
 
@@ -2884,9 +2925,24 @@ function OperatorApp({
     }
   }
 
-  const queueRows = rows.filter((row) => row.status !== "completed");
+  const selectedCounter = counters.find(
+    (item) => String(item.id) === counter,
+  );
+  const assignedServiceIds = new Set(
+    selectedCounter?.transaction_type_ids ?? [],
+  );
+  const queueRows = rows.filter(
+    (row) =>
+      row.status !== "completed" &&
+      (row.status === "serving"
+        ? String(row.counter_id) === counter
+        : selectedCounter != null &&
+          assignedServiceIds.has(Number(row.transaction_type_id))),
+  );
   const waiting = queueRows.filter((row) => row.status === "waiting");
-  const serving = rows.find((row) => row.status === "serving");
+  const serving = rows.find(
+    (row) => row.status === "serving" && String(row.counter_id) === counter,
+  );
   return (
     <Layout
       user={user}
@@ -2906,14 +2962,6 @@ function OperatorApp({
           </div>
           <p className="welcome-sub">The front desk, at a glance.</p>
         </div>
-        <label className="date-input">
-          <CalendarDays size={15} />
-          <input
-            type="date"
-            value={date}
-            onChange={(event) => setDate(event.target.value)}
-          />
-        </label>
       </div>
       {error && <div className="inline-error">{error}</div>}
       <div className="stats-grid">
@@ -2936,7 +2984,7 @@ function OperatorApp({
         />
         <StatCard
           label="TOTAL TODAY"
-          value={rows.length}
+          value={queueRows.length}
           detail="Tickets for this date"
           icon={<CreditCard size={17} />}
         />
@@ -2947,35 +2995,6 @@ function OperatorApp({
           icon={<ArrowRight size={17} />}
         />
       </div>
-      <div className="operator-toolbar">
-        <div>
-          <div className="section-kicker">COUNTER CONTROLS</div>
-          <p className="toolbar-helper">
-            Choose your counter, then call the next student.
-          </p>
-        </div>
-        <div className="toolbar-controls">
-          <select
-            className="counter-select"
-            value={counter}
-            onChange={(event) => setCounter(event.target.value)}
-          >
-            <option value="">Select counter</option>
-            {counters.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          <button
-            className="button button-primary"
-            disabled={!counter || waiting.length === 0}
-            onClick={() => action("next")}
-          >
-            <ArrowRight size={16} /> Call next student
-          </button>
-        </div>
-      </div>
       <section className="section-block" id="queue">
         <div className="section-heading">
           <div>
@@ -2985,16 +3004,69 @@ function OperatorApp({
               <span className="count-pill">{queueRows.length}</span>
             </h2>
           </div>
-          <button className="text-button" onClick={() => load()}>
-            <RefreshCw size={14} /> Refresh
-          </button>
+          <label className="date-input">
+            <CalendarDays size={15} />
+            <input
+              type="date"
+              value={date}
+              onChange={(event) => setDate(event.target.value)}
+            />
+          </label>
+        </div>
+        <div className="operator-toolbar">
+          <div>
+            <div className="section-kicker">COUNTER CONTROLS</div>
+            <p className="toolbar-helper">
+              {selectedCounter?.transaction_type_ids?.length
+                ? "Tickets are filtered to services assigned to this window."
+                : "Choose a window with assigned services to view tickets."}
+            </p>
+          </div>
+          <div className="toolbar-controls">
+            <select
+              className="counter-select"
+              value={counter}
+              onChange={(event) => setCounter(event.target.value)}
+            >
+              <option value="">Select window</option>
+              {counters.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+            <button
+              className="button button-primary"
+              disabled={
+                !counter ||
+                !selectedCounter?.transaction_type_ids?.length ||
+                waiting.length === 0
+              }
+              onClick={() => action("next")}
+            >
+              <ArrowRight size={16} /> Call next student
+            </button>
+          </div>
         </div>
         <div className="card table-card">
           <TicketTable
             rows={queueRows.slice(0, 10)}
             staff
             showActions
-            emptyMessage="No active tickets"
+            emptyMessage={
+              !selectedCounter
+                ? "Select a window"
+                : selectedCounter.transaction_type_ids?.length
+                  ? "No active tickets for this window"
+                  : "No services assigned to this window"
+            }
+            emptyDescription={
+              !selectedCounter
+                ? "Choose a window to view its queue."
+                : selectedCounter.transaction_type_ids?.length
+                  ? "There are no active tickets assigned to this window."
+                  : "Ask an administrator to assign services to this window."
+            }
             onAction={(type, row) => action(type, row)}
           />
         </div>
@@ -4604,66 +4676,67 @@ function StudentListPage({
           </section>
         </div>
       )}
-      {studentsToDelete && createPortal(
-        <div
-          className="signout-backdrop"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !saving)
-              setStudentsToDelete(null);
-          }}
-        >
-          <section
-            className="signout-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="student-delete-title"
-            aria-describedby="student-delete-description"
+      {studentsToDelete &&
+        createPortal(
+          <div
+            className="signout-backdrop"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget && !saving)
+                setStudentsToDelete(null);
+            }}
           >
-            <div className="signout-icon">
-              <Trash2 size={19} />
-            </div>
-            <h2 id="student-delete-title">
-              Delete {studentsToDelete.length} student{" "}
-              {studentsToDelete.length === 1 ? "account" : "accounts"}?
-            </h2>
-            <p id="student-delete-description">
-              Permanently delete{" "}
-              {studentsToDelete.length === 1
-                ? studentsToDelete[0].full_name
-                : "the selected student accounts"}
-              ? Accounts with queue history cannot be deleted, and the selection
-              will be handled as one operation.
-            </p>
-            {error && (
-              <div className="inline-error" role="alert">
-                {error}
+            <section
+              className="signout-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="student-delete-title"
+              aria-describedby="student-delete-description"
+            >
+              <div className="signout-icon">
+                <Trash2 size={19} />
               </div>
-            )}
-            <div className="signout-actions">
-              <button
-                className="signout-cancel"
-                type="button"
-                disabled={saving}
-                onClick={() => setStudentsToDelete(null)}
-              >
-                Cancel
-              </button>
-              <button
-                className="signout-confirm"
-                type="button"
-                disabled={saving}
-                onClick={() => void deleteSelectedStudents()}
-              >
-                {saving
-                  ? "Deleting…"
-                  : `Delete ${studentsToDelete.length} ${studentsToDelete.length === 1 ? "account" : "accounts"}`}
-              </button>
-            </div>
-          </section>
-        </div>,
-        document.body,
-      )}
+              <h2 id="student-delete-title">
+                Delete {studentsToDelete.length} student{" "}
+                {studentsToDelete.length === 1 ? "account" : "accounts"}?
+              </h2>
+              <p id="student-delete-description">
+                Permanently delete{" "}
+                {studentsToDelete.length === 1
+                  ? studentsToDelete[0].full_name
+                  : "the selected student accounts"}
+                ? Accounts with queue history cannot be deleted, and the
+                selection will be handled as one operation.
+              </p>
+              {error && (
+                <div className="inline-error" role="alert">
+                  {error}
+                </div>
+              )}
+              <div className="signout-actions">
+                <button
+                  className="signout-cancel"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setStudentsToDelete(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="signout-confirm"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void deleteSelectedStudents()}
+                >
+                  {saving
+                    ? "Deleting…"
+                    : `Delete ${studentsToDelete.length} ${studentsToDelete.length === 1 ? "account" : "accounts"}`}
+                </button>
+              </div>
+            </section>
+          </div>,
+          document.body,
+        )}
       {studentsToDeactivate && (
         <div
           className="signout-backdrop"
@@ -5121,18 +5194,18 @@ function AdminApp({
             <p>Give an operator or administrator secure access.</p>
             <label>
               Full name
-              <input name="displayName" required placeholder="Jordan Lee" />
+              <input name="displayName" required placeholder="Enter name" />
             </label>
             <label>
               Username
-              <input name="username" required placeholder="jlee" />
+              <input name="username" required placeholder="Enter username" />
             </label>
             <label>
               Email (optional)
               <input
                 name="email"
                 type="email"
-                placeholder="jordan@campus.edu"
+                placeholder="Enter an email address"
               />
             </label>
             <label>
@@ -5170,7 +5243,11 @@ function AdminApp({
             <p>Create the portal sign-in for a student.</p>
             <label>
               Student name
-              <input name="fullName" required placeholder="Alex Morgan" />
+              <input
+                name="fullName"
+                required
+                placeholder="Enter Student Name"
+              />
             </label>
             <label>
               School ID
@@ -5182,7 +5259,7 @@ function AdminApp({
                 name="email"
                 type="email"
                 required
-                placeholder="alex@campus.edu"
+                placeholder="Enter student email address"
               />
             </label>
             <label>
@@ -5212,8 +5289,12 @@ function AdminApp({
             <h3>Add a counter</h3>
             <p>Set up a new finance office service window.</p>
             <label>
-              Counter name
-              <input name="name" required placeholder="Counter 04" />
+              Counter/Window name
+              <input
+                name="name"
+                required
+                placeholder="Enter counter/window name"
+              />
             </label>
             <button
               className="button button-dark button-wide"
@@ -5323,6 +5404,12 @@ function AdminApp({
           />
         </div>
       </section>
+      <CounterServiceAssignments
+        counters={data?.counters ?? []}
+        transactionTypes={data?.transactionTypes ?? []}
+        api={api}
+        onSaved={load}
+      />
       {editing && (
         <div
           className="account-backdrop"
@@ -5485,6 +5572,7 @@ function AdminQueueSection({ api }: { api: ReturnType<typeof useApi> }) {
   const [rows, setRows] = useState<TicketRow[]>([]);
   const [counters, setCounters] = useState<Counter[]>([]);
   const [counter, setCounter] = useState("");
+  const [serviceFilter, setServiceFilter] = useState("");
   const [error, setError] = useState("");
   const load = useCallback(
     () =>
@@ -5508,6 +5596,7 @@ function AdminQueueSection({ api }: { api: ReturnType<typeof useApi> }) {
     load();
     const socket = io(API || window.location.origin);
     socket.on("queue:updated", load);
+    socket.on("counter:services:updated", load);
     const timer = window.setInterval(load, 30000);
     return () => {
       socket.disconnect();
@@ -5540,6 +5629,12 @@ function AdminQueueSection({ api }: { api: ReturnType<typeof useApi> }) {
 
   const queueRows = rows.filter((row) => row.status !== "completed");
   const waitingRows = queueRows.filter((row) => row.status === "waiting");
+  const serviceOptions = [...new Set(rows.map((row) => row.transaction_name))]
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
+  const filteredQueueRows = queueRows.filter(
+    (row) => !serviceFilter || row.transaction_name === serviceFilter,
+  );
   return (
     <section className="section-block" id="queue">
       <div className="section-heading">
@@ -5570,6 +5665,19 @@ function AdminQueueSection({ api }: { api: ReturnType<typeof useApi> }) {
         <div className="toolbar-controls">
           <select
             className="counter-select"
+            aria-label="Filter tickets by service"
+            value={serviceFilter}
+            onChange={(event) => setServiceFilter(event.target.value)}
+          >
+            <option value="">All services</option>
+            {serviceOptions.map((service) => (
+              <option key={service} value={service}>
+                {service}
+              </option>
+            ))}
+          </select>
+          <select
+            className="counter-select"
             value={counter}
             onChange={(event) => setCounter(event.target.value)}
           >
@@ -5591,10 +5699,17 @@ function AdminQueueSection({ api }: { api: ReturnType<typeof useApi> }) {
       </div>
       <div className="card table-card">
         <TicketTable
-          rows={queueRows.slice(0, 10)}
+          rows={filteredQueueRows.slice(0, 10)}
           staff
           showActions
-          emptyMessage="No active tickets"
+          emptyMessage={
+            serviceFilter ? `No ${serviceFilter} tickets` : "No active tickets"
+          }
+          emptyDescription={
+            serviceFilter
+              ? "There are no active tickets for this service."
+              : undefined
+          }
           onAction={(type, row) => action(type, row)}
         />
       </div>
@@ -5659,6 +5774,169 @@ function ResourceList({
   );
 }
 
+function CounterServiceAssignments({
+  counters,
+  transactionTypes,
+  api,
+  onSaved,
+}: {
+  counters: Dashboard["counters"];
+  transactionTypes: Dashboard["transactionTypes"];
+  api: ReturnType<typeof useApi>;
+  onSaved: () => Promise<void>;
+}) {
+  const [drafts, setDrafts] = useState<Record<number, number[]>>({});
+  const [savingCounterId, setSavingCounterId] = useState<number | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setDrafts((current) =>
+      Object.fromEntries(
+        counters.map((counter) => [
+          counter.id,
+          current[counter.id] ?? counter.transaction_type_ids ?? [],
+        ]),
+      ),
+    );
+  }, [counters]);
+
+  function toggleService(counterId: number, serviceId: number) {
+    setDrafts((current) => {
+      const selected = current[counterId] ?? [];
+      return {
+        ...current,
+        [counterId]: selected.includes(serviceId)
+          ? selected.filter((id) => id !== serviceId)
+          : [...selected, serviceId],
+      };
+    });
+  }
+
+  async function save(counter: Dashboard["counters"][number]) {
+    setError("");
+    setSavingCounterId(counter.id);
+    try {
+      const result = await api<{ transactionTypeIds: number[] }>(
+        `/admin/counters/${counter.id}/services`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            transactionTypeIds: drafts[counter.id] ?? [],
+          }),
+        },
+      );
+      setDrafts((current) => ({
+        ...current,
+        [counter.id]: result.transactionTypeIds,
+      }));
+      await onSaved();
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : "Window services could not be saved.",
+      );
+    } finally {
+      setSavingCounterId(null);
+    }
+  }
+
+  return (
+    <section className="section-block">
+      <div className="section-heading">
+        <div>
+          <div className="section-kicker">WINDOW SERVICES</div>
+          <h2>Assign services to windows</h2>
+        </div>
+      </div>
+      <p className="window-assignment-help">
+        Staff queue lists and call-next actions will use the services assigned
+        to the selected window.
+      </p>
+      {error && (
+        <div className="inline-error" role="alert">
+          {error}
+        </div>
+      )}
+      {counters.length ? (
+        <div className="window-assignment-grid">
+          {counters.map((counter) => {
+            const selected = drafts[counter.id] ?? [];
+            const original = counter.transaction_type_ids ?? [];
+            const isDirty =
+              selected.length !== original.length ||
+              selected.some((id) => !original.includes(id));
+            return (
+              <article
+                className="card window-assignment-card"
+                key={counter.id}
+              >
+                <header className="window-assignment-header">
+                  <div className="window-assignment-name">
+                    <PanelsTopLeft size={17} />
+                    <strong>{counter.name}</strong>
+                  </div>
+                  <span className="count-pill">{selected.length}</span>
+                </header>
+                {transactionTypes.length ? (
+                  <div className="window-service-options">
+                    {transactionTypes.map((service) => {
+                      const checked = selected.includes(service.id);
+                      return (
+                        <label
+                          className="window-service-option"
+                          key={service.id}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={!service.is_active && !checked}
+                            onChange={() =>
+                              toggleService(counter.id, service.id)
+                            }
+                          />
+                          <span>{service.name}</span>
+                          {!service.is_active && (
+                            <small className="window-service-inactive">
+                              Inactive
+                            </small>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="window-assignment-empty">
+                    Add a service before assigning it to this window.
+                  </div>
+                )}
+                <button
+                  className="button button-primary window-assignment-save"
+                  type="button"
+                  disabled={
+                    !isDirty ||
+                    savingCounterId !== null ||
+                    !transactionTypes.length
+                  }
+                  onClick={() => void save(counter)}
+                >
+                  {savingCounterId === counter.id
+                    ? "Saving…"
+                    : "Save assignments"}
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="card window-assignment-empty">
+          Add a window before assigning services.
+        </div>
+      )}
+    </section>
+  );
+}
+
 function DisplayScreen({
   darkMode,
   onToggleTheme,
@@ -5669,33 +5947,48 @@ function DisplayScreen({
   liveHighlights: boolean;
 }) {
   const [queues, setQueues] = useState<TicketRow[]>([]);
+  const [activeCounterCount, setActiveCounterCount] = useState(0);
   const [error, setError] = useState("");
+  const applyDisplayData = useCallback(
+    (data: { queues: TicketRow[]; activeCounterCount: number }) => {
+      setQueues(data.queues);
+      setActiveCounterCount(data.activeCounterCount);
+    },
+    [],
+  );
   const load = useCallback(async () => {
     try {
       const response = await fetch(`${API}/api/display`);
       if (!response.ok) throw new Error("Could not load the queue display.");
-      const data = (await response.json()) as { queues: TicketRow[] };
-      setQueues(data.queues);
+      const data = (await response.json()) as {
+        queues: TicketRow[];
+        activeCounterCount: number;
+      };
+      applyDisplayData(data);
       setError("");
     } catch (caught) {
       setError(
         caught instanceof Error ? caught.message : "Queue display unavailable.",
       );
     }
-  }, []);
+  }, [applyDisplayData]);
   useEffect(() => {
     load();
     const socket = io(API || window.location.origin);
-    socket.on("queue:updated", (data: { queues: TicketRow[] }) =>
-      setQueues(data.queues),
+    socket.on(
+      "queue:updated",
+      (data: { queues: TicketRow[]; activeCounterCount: number }) =>
+        applyDisplayData(data),
     );
     const timer = window.setInterval(load, 30000);
     return () => {
       socket.disconnect();
       window.clearInterval(timer);
     };
-  }, [load]);
-  const serving = queues.filter((item) => item.status === "serving");
+  }, [applyDisplayData, load]);
+  const serving = queues
+    .filter((item) => item.status === "serving")
+    .slice(0, activeCounterCount);
   const waiting = queues
     .filter((item) => item.status === "waiting")
     .slice(0, 8);
@@ -5746,7 +6039,6 @@ function DisplayScreen({
             <br />
             <span>serving.</span>
           </h1>
-          <p>Please have your student ID ready when you reach the counter.</p>
           <div className="display-chime">
             <span className="sound-bars">
               <i />
@@ -5757,7 +6049,15 @@ function DisplayScreen({
             Tickets refresh automatically
           </div>
         </div>
-        <div className="serving-board">
+        <div
+          className="serving-board"
+          style={
+            {
+              "--serving-count": Math.max(serving.length, 1),
+              "--serving-columns": Math.min(Math.max(serving.length, 1), 2),
+            } as CSSProperties
+          }
+        >
           {serving.length ? (
             serving.map((item) => (
               <div className="serving-card" key={item.id}>
@@ -5765,7 +6065,10 @@ function DisplayScreen({
                   <span>
                     <i /> NOW CALLING
                   </span>
-                  <span>{item.counter_name ?? "Window not assigned"}</span>
+                  <span className="serving-counter-label">
+                    <PanelsTopLeft size={14} aria-hidden="true" />
+                    {item.counter_name ?? "Window not assigned"}
+                  </span>
                 </div>
                 <div className="serving-ticket">{item.ticket_number}</div>
                 <div className="serving-service">{item.transaction_name}</div>
@@ -5828,13 +6131,7 @@ function DisplayScreen({
         </div>
       </section>
       <footer className="display-footer">
-        <span>
-          <Command size={14} /> CAMPUS FINANCE QUEUE
-        </span>
         <span>Questions? Please ask a member of our team.</span>
-        <span>
-          REFRESHES AUTOMATICALLY <i />
-        </span>
       </footer>
     </main>
   );
