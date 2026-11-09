@@ -6,7 +6,7 @@ A queue-management MVP for a campus finance office. Students can sign in and get
 
 - React, TypeScript, Vite, and Socket.IO client
 - Node.js, Express, TypeScript, MySQL, Socket.IO, JWT
-- Nodemailer for optional SMTP ticket updates
+- Brevo transactional email API or Nodemailer SMTP for ticket updates
 
 ## Requirements
 
@@ -45,7 +45,9 @@ For hot reload while developing, run `npm run dev:web` and open `http://localhos
    Get-Content backend\sql\migrations\20261109_counter_transaction_types.sql | mysql -u root -p campus_queue
    ```
 
-2. Copy `backend\.env.example` to `backend\.env` and set MySQL credentials and a unique JWT secret (at least 32 characters). Configure `SMTP_*` values to send student emails. Without SMTP settings, tickets still work, but notification attempts are logged to the API console.
+2. Copy `backend\.env.example` to `backend\.env` and set MySQL credentials and a unique JWT secret (at least 32 characters). To send student email notifications, create a free [Brevo](https://www.brevo.com/) account, verify a sender address, generate an API key, then set `BREVO_API_KEY` and `EMAIL_FROM` in `backend\.env`. Brevo is listed as Sendinblue in the [Public APIs email directory](https://github.com/public-apis/public-apis#email). If `BREVO_API_KEY` is blank, the app uses SMTP when `SMTP_HOST` is configured. Without either provider, queue actions still work and the API logs that email was not sent.
+
+   Students are emailed when their ticket is created, called or recalled, completed, transferred back to the waiting queue, or rescheduled. Email delivery errors are logged by the API and do not block queue actions.
 
    From PowerShell at the project root:
 
