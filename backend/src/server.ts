@@ -566,6 +566,7 @@ app.post(
         input.data.queueId,
         input.data.counterId,
         input.data.scheduledDate,
+        req.user!.role === "admin",
       );
       res.json({ ticket: result });
     } catch (error) {

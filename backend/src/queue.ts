@@ -217,6 +217,7 @@ export async function changeQueueStatus(
   queueId: number | undefined,
   counterId: number | undefined,
   scheduledDate?: string,
+  isAdmin = false,
 ) {
   const connection = await pool.getConnection();
   let notify: { email: string; ticket: string; message: string } | undefined;
@@ -235,26 +236,41 @@ export async function changeQueueStatus(
         throw new Error(
           "Complete or transfer the current ticket before calling the next student.",
         );
-      const [serviceRows] = await connection.execute<RowDataPacket[]>(
-        "SELECT transaction_type_id FROM counter_transaction_types WHERE counter_id = ?",
-        [counterId],
-      );
-      const transactionTypeIds = serviceRows.map((row) =>
-        Number(row.transaction_type_id),
-      );
-      if (!transactionTypeIds.length)
-        throw new Error("No services are assigned to this window.");
       const targetDate = scheduledDate ?? dateString(new Date());
-      const placeholders = transactionTypeIds.map(() => "?").join(", ");
+      let serviceFilter = "";
+      const ticketParams: (number | string)[] = [targetDate];
+      if (!isAdmin) {
+        const [serviceRows] = await connection.execute<RowDataPacket[]>(
+          "SELECT transaction_type_id FROM counter_transaction_types WHERE counter_id = ?",
+          [counterId],
+        );
+        const transactionTypeIds = serviceRows.map((row) =>
+          Number(row.transaction_type_id),
+        );
+        if (!transactionTypeIds.length)
+          throw new Error("No services are assigned to this window.");
+        serviceFilter = `AND transaction_type_id IN (${transactionTypeIds.map(() => "?").join(", ")})`;
+        ticketParams.push(...transactionTypeIds);
+      }
+      if (isAdmin && queueId !== undefined) {
+        serviceFilter += " AND id = ?";
+        ticketParams.push(queueId);
+      }
       const [waiting] = await connection.execute<RowDataPacket[]>(
         `SELECT id FROM queues
          WHERE scheduled_date = ? AND status = 'waiting'
-           AND transaction_type_id IN (${placeholders})
+           ${serviceFilter}
          ORDER BY created_at, id LIMIT 1 FOR UPDATE`,
-        [targetDate, ...transactionTypeIds],
+        ticketParams,
       );
       if (!waiting.length)
-        throw new Error("There are no waiting tickets assigned to this window.");
+        throw new Error(
+          isAdmin && queueId !== undefined
+            ? "The selected ticket is no longer waiting."
+            : isAdmin
+              ? "There are no waiting tickets for this date."
+              : "There are no waiting tickets assigned to this window.",
+        );
       selectedId = waiting[0].id;
     }
     if (!selectedId) throw new Error("Select a ticket first.");
